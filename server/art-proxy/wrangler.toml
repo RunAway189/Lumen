@@ -1,0 +1,17 @@
+name = "lumen-art"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+# served on its workers.dev address (Lumen's built-in default); no per-version preview URLs
+workers_dev = true
+preview_urls = false
+
+# Secret (never commit it): wrangler secret put SGDB_KEY
+
+# Cloudflare's rate limiting binding (Wrangler 4.36+): 120 requests a minute per IP, counted per Cloudflare location
+# across isolates. Without it the worker falls back to an in-memory count per isolate (best effort).
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "1001"
+  [ratelimits.simple]
+  limit = 120
+  period = 60

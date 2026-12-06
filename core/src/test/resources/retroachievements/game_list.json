@@ -1,0 +1,32 @@
+[
+  {
+    "Title": "Advanced Busterhawk: Gley Lancer",
+    "ID": 3684,
+    "ConsoleID": 1,
+    "ConsoleName": "Mega Drive",
+    "ImageIcon": "/Images/020895.png",
+    "NumAchievements": 44,
+    "NumLeaderboards": 33,
+    "Points": 595,
+    "DateModified": "2022-11-20 03:44:12",
+    "ForumTopicID": 1936,
+    "Hashes": ["8BD4A97783CDA077C342173DF0A9B51E", "a9a24a9b3da37b2b10b5b1d1b7f1f1aa"]
+  },
+  {
+    "Title": "~Homebrew~ Super Game",
+    "ID": 4247,
+    "ConsoleID": 1,
+    "ConsoleName": "Mega Drive",
+    "ImageIcon": "/Images/030000.png",
+    "NumAchievements": 12,
+    "NumLeaderboards": 0,
+    "Points": 100,
+    "DateModified": "2023-01-01 00:00:00",
+    "ForumTopicID": 2000,
+    "Hashes": []
+  },
+  {
+    "Title": "No id",
+    "ID": 0
+  }
+]

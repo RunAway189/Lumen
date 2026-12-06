@@ -1,0 +1,5 @@
+{"count":3,"results":[
+{"id":1,"image":"https://media.rawg.io/media/screenshots/aaa/aaa1.jpg","width":1920,"height":1080,"is_deleted":false},
+{"id":2,"image":"https://media.rawg.io/media/screenshots/bbb/bbb2.jpg","width":1280,"height":720,"is_deleted":true},
+{"id":3,"image":"https://evil.example/x.jpg","width":1920,"height":1080,"is_deleted":false}
+]}

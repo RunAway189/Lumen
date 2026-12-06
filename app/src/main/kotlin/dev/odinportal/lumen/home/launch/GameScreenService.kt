@@ -1,0 +1,625 @@
+package dev.odinportal.lumen.home.launch
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.Display
+import android.view.KeyEvent
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import androidx.annotation.RequiresApi
+import dev.odinportal.lumen.core.library.GameSource
+import dev.odinportal.lumen.home.LumenApp
+import dev.odinportal.lumen.home.shell.SharedPrefsProfileStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import java.time.ZoneId
+
+/**
+ * Tells the launch cover when the game it covers is on screen. Android shows no app another app's screen, so this is an
+ * accessibility service the user turns on once. It only looks while a launch is being watched ([GameScreenWatch]);
+ * otherwise every event is dropped unread, and controller keys reach it only while a cover is up ([keyHandler]).
+ *
+ * It also gives Lumen Selene's Guide button (D-1): while a game Lumen started is in front, Home twice opens Lumen over it
+ * and pauses it ([GamePause]); one Home is the system's, sent once the double-press window has passed. The Guide button
+ * (BUTTON_MODE) does the same in one press, as Selene's Guide does. While the game is paused, the next Home or Guide
+ * press goes back to it. Home held opens the quick panel over the running game (ADR-0020), which takes the controller
+ * until it closes. Every other key passes through untouched, and keys reach the service only while a game Lumen started
+ * is open ([GameKeys] decides).
+ */
+class GameScreenService : AccessibilityService() {
+    private val main = Handler(Looper.getMainLooper())
+
+    /** Games drawn in one surface (Unity, Unreal) send almost no events, so a watched launch is also looked at often. */
+    private val look = object : Runnable {
+        override fun run() {
+            if (GameScreenWatch.current == null) return
+            check()
+            main.postDelayed(this, LOOK_EVERY_MS)
+        }
+    }
+
+    private var frameAskedAt = 0L
+    private var frameBusy = false
+
+    private val gamePause: GamePause by lazy { LumenApp.graph(this).gamePause }
+    private val guideFade by lazy { GuideFade(this) }
+
+    private val keyHost: GameKeys.Host = object : GameKeys.Host {
+        override fun hasGame(): Boolean = gamePause.game != null
+        override fun isPaused(): Boolean = gamePause.paused.value
+
+        override fun front(): GameKeys.Front {
+            val top = frontPackage ?: topAppPackage()
+            return when (top) {
+                gamePause.game?.packageName -> GameKeys.Front.GAME
+                packageName -> GameKeys.Front.LUMEN
+                else -> GameKeys.Front.OTHER
+            }
+        }
+
+        /** Selene's GoHomeFromGuide: Lumen comes forward through a crossfade from the game's picture, then the game pauses. */
+        override fun enterLumen() {
+            // the guide fade pictures the screen: a quick panel just removed must be off it first
+            val sincePanel = SystemClock.uptimeMillis() - quickPanel.removedAt
+            if (sincePanel < PANEL_OFF_SCREEN_MS) main.postDelayed({ guideFade.enter() }, PANEL_OFF_SCREEN_MS - sincePanel) else guideFade.enter()
+            gamePause.pause()
+        }
+
+        override fun requestResume() = gamePause.requestResume()
+
+        override fun sendSystemHome() {
+            gamePause.homeSentToSystem()
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        }
+
+        override fun openPanel(): Boolean {
+            // a loading screen or closing screen is up: it has the keys
+            if (keyHandler != null || GameScreenWatch.current != null) return false
+            return quickPanel.show(gamePause.game?.title)
+        }
+
+        override fun schedule(delayMillis: Long) {
+            main.removeCallbacks(keyTick)
+            main.postDelayed(keyTick, delayMillis)
+        }
+
+        override fun cancelSchedule() = main.removeCallbacks(keyTick)
+    }
+    private val keys: GameKeys = GameKeys(SystemClock::uptimeMillis, keyHost)
+    private val keyTick: Runnable = Runnable { keys.tick() }
+
+    private val quickPanel: OverlayQuickPanel by lazy {
+        val graph = LumenApp.graph(this)
+        OverlayQuickPanel(
+            service = this,
+            scope = graph.mainScope,
+            uiSettings = graph.uiSettings,
+            swapConfirmBack = { graph.shellPreferences.swapConfirmBack.value },
+            controls = AndroidQuickControls(this),
+            keys = keys,
+            onCloseGame = gamePause::requestClose,
+            onScreenshot = { quickScreenshot.take { quickPanel.removeNow(); toast.removeNow() } },
+            playFigures = ::playFigures,
+        )
+    }
+
+    private val toast: OverlayToast by lazy { OverlayToast(this, LumenApp.graph(this).uiSettings) }
+
+    private val quickScreenshot: QuickScreenshot by lazy {
+        val graph = LumenApp.graph(this)
+        val saver = MediaStoreScreenshots(contentResolver)
+        QuickScreenshot(
+            clock = SystemClock::uptimeMillis,
+            post = { delay, run -> main.postDelayed(run, delay) },
+            capture = ::captureScreen,
+            save = { bitmap, name -> saver.save(bitmap, name, System.currentTimeMillis()) },
+            background = { run -> graph.backgroundScope.launch { run.run() } },
+            main = { run -> main.post(run) },
+            name = { QuickScreenshot.fileName(gamePause.game?.title, System.currentTimeMillis(), ZoneId.systemDefault()) },
+            feedback = { ok, message -> toast.show(message, ok) },
+        )
+    }
+
+    /** The whole screen as a software bitmap (the panel already off it), or null when Android refused. */
+    private fun captureScreen(onShot: (Bitmap?) -> Unit) {
+        takeScreenshot(
+            Display.DEFAULT_DISPLAY,
+            mainExecutor,
+            object : TakeScreenshotCallback {
+                override fun onSuccess(result: ScreenshotResult) {
+                    val bitmap = result.hardwareBuffer.use { buffer ->
+                        Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)?.let { hardware ->
+                            hardware.copy(Bitmap.Config.ARGB_8888, false).also { hardware.recycle() }
+                        }
+                    }
+                    onShot(bitmap)
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    android.util.Log.w("LumenScreenshot", "screenshot refused: $errorCode")
+                    onShot(null)
+                }
+            },
+        )
+    }
+
+    /** The quick panel's play time: this session's and today's, and a kids' profile's time left (ADR-0020). */
+    private suspend fun playFigures(now: Long): PlayFigures? {
+        val game = gamePause.game ?: return null
+        val tracker = LumenApp.graph(this).sessionTracker
+        val kids = SharedPrefsProfileStore(this).read().active?.kids
+        return PlayFigures.of(
+            sessionMillis = tracker.openPlayedMillis(game.packageName, now),
+            played = tracker.playedSessions(now),
+            wallClock = tracker.sessions(now),
+            kids = kids,
+            now = now,
+            zone = ZoneId.systemDefault(),
+        )
+    }
+
+    private var lumenSeenWhilePaused = false
+
+    /** The app in front at the last window change, while a game Lumen started is open. */
+    private var lastTop: String? = null
+
+    override fun onServiceConnected() {
+        connected = this
+        connectedState.value = true
+        gamePause.serviceWatching = true
+        ServiceMemory(this).seenOn()
+        gamePause.onChanged = { main.post { connected?.updatePauseKeys() } }
+        gamePause.isGameInFront = { connected?.let { service -> (service.frontPackage ?: service.topAppPackage()) == gamePause.game?.packageName } == true }
+        updatePauseKeys()
+        applyKeyFilter()
+    }
+
+    /**
+     * Android unbinds the service while Lumen runs only when the player turns it off (a force-stop kills Lumen with no
+     * callback): Lumen then neither turns it back on by itself nor asks (D-4), until the player turns it on again.
+     */
+    override fun onUnbind(intent: Intent?): Boolean {
+        android.util.Log.i("LumenLaunch", "loading-screen service turned off by the player")
+        ServiceMemory(this).turnedOff()
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacks(look)
+        main.removeCallbacks(keyTick)
+        quickPanel.removeNow()
+        toast.removeNow()
+        if (connected === this) {
+            connected = null
+            connectedState.value = false
+            gamePause.serviceWatching = false
+        }
+        super.onDestroy()
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        event.packageName?.let { windowPackages[event.windowId] = it.toString() }
+        val type = event.eventType
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) activityShown(event)
+            updatePauseKeys()
+            // the game's own screens changing once its launch is over (GameNative going back to its library)
+            val game = gamePause.game
+            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && game != null && GameScreenWatch.current == null &&
+                event.packageName?.toString() == game.packageName && lastTop == game.packageName
+            ) {
+                gamePause.gameWindowChanged()
+            }
+        }
+        check()
+    }
+
+    private fun check() {
+        forceStop?.let { stop ->
+            stop.step(settingsRoots())
+            return
+        }
+        val watch = GameScreenWatch.current ?: return
+        // (any app's media sound: Android names no app to an unprivileged one; RevealGate counts only sound that starts)
+        watch.sound(audio.isMusicActive)
+        val window = topAppWindow(watch.packageName) ?: return
+        val root = window.root ?: return
+        val screen = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+        if (watch.evaluate(window, root, screen, SystemClock.uptimeMillis()) == RevealGate.Next.LOOK_AT_FRAME) lookAtFrame(watch, window.id)
+    }
+
+    private val audio: AudioManager by lazy { getSystemService(AudioManager::class.java) }
+
+    /** The game's window is up and ready by its looks; whether it shows a picture (not a black screen) decides. */
+    private fun lookAtFrame(watch: GameScreenWatch, windowId: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            watch.frame(null)
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        if (frameBusy || now - frameAskedAt < FRAME_EVERY_MS) return
+        frameBusy = true
+        frameAskedAt = now
+        takeFrame(watch, windowId)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun takeFrame(watch: GameScreenWatch, windowId: Int) {
+        takeScreenshotOfWindow(
+            windowId,
+            mainExecutor,
+            object : TakeScreenshotCallback {
+                override fun onSuccess(result: ScreenshotResult) {
+                    frameBusy = false
+                    val picture = result.hardwareBuffer.use { buffer ->
+                        Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)?.let { showsPicture(it, watch.litShare) }
+                    }
+                    if (GameScreenWatch.current === watch) watch.frame(picture)
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    frameBusy = false
+                    // A secure window can't be looked at: its being up and ready is all there is to go on.
+                    if (GameScreenWatch.current === watch) watch.frame(null)
+                }
+            },
+        )
+    }
+
+    fun startLooking() {
+        main.removeCallbacks(look)
+        main.post(look)
+    }
+
+    private var forceStop: ForceStop? = null
+    private val forceStopLook = object : Runnable {
+        override fun run() {
+            val stop = forceStop ?: return
+            stop.step(settingsRoots())
+            if (forceStop != null) main.postDelayed(this, LOOK_EVERY_MS)
+        }
+    }
+
+    /**
+     * Selene's Close game on stock Android, where no app may end another: the game's App info page is open, and this
+     * presses its Force stop button and the confirmation, found by view id and Settings' own words in the device's
+     * language ([ForceStopMatch]). [onDone] gets whether it worked, and how many Backs leave Settings (App info, plus
+     * its confirmation when the button was pressed but the OK never pressed); [FORCE_STOP_GIVE_UP_MS] without the button
+     * is a failure. Either way [leaveSettings] then takes Settings off the screen.
+     */
+    fun forceStop(packageName: String, onDone: (ok: Boolean, backs: Int) -> Unit) {
+        forceStop?.finish(false)
+        lateinit var stop: ForceStop
+        stop = ForceStop(SettingsLabels.read(this)) { ok ->
+            forceStop = null
+            main.removeCallbacks(forceStopLook)
+            onDone(ok, if (!ok && stop.pressedButton) 2 else 1)
+        }
+        forceStop = stop
+        main.postDelayed({ if (forceStop === stop) stop.finish(false) }, FORCE_STOP_GIVE_UP_MS)
+        main.post(forceStopLook)
+    }
+
+    private fun settingsRoots(): List<UiNode> =
+        windows.mapNotNull { it.root }
+            .filter { it.packageName?.toString() == SettingsLabels.SETTINGS }
+            .map(::AccessibilityUiNode)
+
+    /**
+     * Back while Settings is the top window, at most [backs] presses [LEAVE_BACK_MS] apart, then [then]. Nothing is
+     * pressed once something else is in front, so Lumen or another app never gets a stray Back.
+     */
+    fun leaveSettings(backs: Int, then: () -> Unit) {
+        var presses = 0
+        val next = object : Runnable {
+            override fun run() {
+                if (presses < backs && topAppPackage() == SettingsLabels.SETTINGS) {
+                    presses++
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    main.postDelayed(this, LEAVE_BACK_MS)
+                } else {
+                    then()
+                }
+            }
+        }
+        main.post(next)
+    }
+
+    override fun onInterrupt() = Unit
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if (keys.onKey(code, event.action, event.repeatCount)) return true
+        // Home and Guide are never the cover's: they may pause the game, or are the system's
+        if (code == KeyEvent.KEYCODE_HOME || code == KeyEvent.KEYCODE_BUTTON_MODE) return false
+        keyHandler?.let { return it(event) }
+        return false
+    }
+
+    /**
+     * Runs on window changes while a game Lumen started is open: Lumen in front ends the guide fade, and the paused game
+     * brought back to the front some other way (recents) is unfrozen.
+     */
+    private fun updatePauseKeys() {
+        val game = gamePause.game
+        val paused = gamePause.paused.value
+        if (!paused) lumenSeenWhilePaused = false
+        if (game != null) {
+            val top = frontPackage ?: topAppPackage()
+            // the quick panel is the game's: anything else coming to the front (recents, a notification) removes it
+            if (quickPanel.isShown && top != game.packageName && top != null) quickPanel.removeNow()
+            if (top != lastTop) {
+                // the game's play time counts only while it is in front, however it got there or left
+                if (top == game.packageName) gamePause.frontChanged(true) else if (lastTop == game.packageName) gamePause.frontChanged(false)
+                // how the game left the front: straight to Lumen (it may have closed itself) or to another app
+                if (top != null && top != game.packageName) gamePause.otherInFront(isLumen = top == packageName)
+                lastTop = top
+            }
+            if (top == packageName) guideFade.lumenInFront()
+            if (paused && top == packageName) lumenSeenWhilePaused = true
+            if (paused && lumenSeenWhilePaused && top == game.packageName) {
+                // back in the game some other way (recents): a frozen game can't draw, so it is unfrozen at once
+                lumenSeenWhilePaused = false
+                gamePause.resumeInPlace()
+            }
+        } else {
+            lastTop = null
+            // a single Home still waiting out the double-press window is the player's: it is never swallowed
+            keys.gameGone()
+            if (quickPanel.isShown) quickPanel.removeNow()
+        }
+        applyKeyFilter()
+    }
+
+    /**
+     * Decided when the key comes, not on window changes: those can arrive before the switch to the game has settled,
+     * and a stale decision sent the second double-Home to the system home.
+     */
+    private fun applyKeyFilter() {
+        filterKeys(keyHandler != null || gamePause.game != null)
+    }
+
+    /** Keys pass through Lumen only while a cover is up or a game Lumen started is open. */
+    private fun filterKeys(on: Boolean) {
+        val info = serviceInfo ?: return
+        val flags = if (on) {
+            info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        } else {
+            info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS.inv()
+        }
+        if (flags == info.flags) return
+        info.flags = flags
+        serviceInfo = info
+    }
+
+    /** The package of the top application window, Lumen's own included. */
+    private fun topAppPackage(): String? {
+        refreshWindows()
+        val top = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION } ?: return null
+        return windowPackages[top.id] ?: top.root?.packageName?.toString()
+    }
+
+    /** An activity's window coming to the front names its app; a dialog, popup or overlay doesn't. */
+    private fun activityShown(event: AccessibilityEvent) {
+        val pkg = event.packageName?.toString() ?: return
+        val cls = event.className?.toString() ?: return
+        val isActivity = activityClasses.getOrPut("$pkg/$cls") {
+            runCatching { packageManager.getActivityInfo(ComponentName(pkg, cls), 0) }.isSuccess
+        }
+        if (isActivity) frontPackage = pkg
+    }
+
+    /**
+     * The app whose activity came to the front last, from its own window events. Unlike the window list it is never
+     * stale, and unlike a window's root it needs no call into the app.
+     */
+    private var frontPackage: String? = null
+    private val activityClasses = HashMap<String, Boolean>()
+
+    /**
+     * Android keeps the window list in the service's accessibility cache and refreshes it on a windows-changed event.
+     * That event sometimes never comes when a game's window appears: the game then stays missing and the app before it
+     * stays on top. Where the list is the fallback, it is asked for afresh.
+     */
+    private fun refreshWindows() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) clearCache()
+    }
+
+    /** The app each window belongs to, from its events: the system sends it with no call into the app. */
+    private val windowPackages = object : LinkedHashMap<Int, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, String>?): Boolean = size > 32
+    }
+
+    /** The top application window when it belongs to [packageName] (Lumen's own windows are skipped). */
+    private fun topAppWindow(packageName: String): AccessibilityWindowInfo? {
+        val top = windows
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .firstOrNull { window -> window.root?.packageName?.toString().let { it != null && it != this.packageName } }
+            ?: return null
+        return top.takeIf { it.root?.packageName?.toString() == packageName }
+    }
+
+    companion object {
+        @Volatile
+        private var connected: GameScreenService? = null
+
+        /** Whether the service is running: Lumen waits on it briefly after turning it back on (D-4). */
+        internal val connectedState = MutableStateFlow(false)
+
+        fun isEnabled(context: Context): Boolean {
+            val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+            val me = ComponentName(context, GameScreenService::class.java)
+            return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
+        }
+
+        fun isConnected(): Boolean = connected != null
+
+        /** The running service, whose window manager may add an accessibility overlay that hides nothing from it. */
+        internal fun service(): GameScreenService? = connected
+
+        /** Set while a cover is up: it sees controller keys first (holding B lifts the cover). */
+        internal var keyHandler: ((KeyEvent) -> Boolean)? = null
+            set(value) {
+                field = value
+                connected?.applyKeyFilter()
+            }
+
+        internal fun watchStarted() {
+            connected?.startLooking()
+        }
+
+        /**
+         * Whether a frame shows a picture rather than a black (or nearly black) screen: enough of a grid of samples is
+         * clearly lit. A logo or spinner on black stays "black"; the game's own art, menus or world count as a picture,
+         * dark-themed ones included. [litShare] is the runner's ([RevealRule.litShare]).
+         */
+        internal fun showsPicture(frame: Bitmap, litShare: Float = RevealRule.LIT_SHARE): Boolean {
+            val soft = frame.copy(Bitmap.Config.ARGB_8888, false) ?: return true
+            try {
+                var lit = 0
+                var total = 0
+                for (gy in 0 until GRID_ROWS) {
+                    val y = ((gy + 0.5f) * soft.height / GRID_ROWS).toInt()
+                    for (gx in 0 until GRID_COLUMNS) {
+                        val x = ((gx + 0.5f) * soft.width / GRID_COLUMNS).toInt()
+                        val pixel = soft.getPixel(x, y)
+                        val luma = (Color.red(pixel) * 299 + Color.green(pixel) * 587 + Color.blue(pixel) * 114) / 1000
+                        if (luma > LIT_LUMA) lit++
+                        total++
+                    }
+                }
+                return lit >= total * litShare
+            } finally {
+                soft.recycle()
+            }
+        }
+
+        private const val LOOK_EVERY_MS = 150L
+
+        private const val FORCE_STOP_GIVE_UP_MS = 7_000L
+        private const val LEAVE_BACK_MS = 250L
+
+        /** A removed overlay window is off the screen within a few frames. */
+        private const val PANEL_OFF_SCREEN_MS = 80L
+
+        /** Android allows a few screenshots a second; one look per [FRAME_EVERY_MS] while the game is loading. */
+        private const val FRAME_EVERY_MS = 400L
+        private const val GRID_COLUMNS = 32
+        private const val GRID_ROWS = 18
+        /** A dark-themed app or game (deep brown, navy) still has 8 % of its samples above this; a black screen has none. */
+        private const val LIT_LUMA = 24
+    }
+}
+
+/**
+ * One launch being watched. The runner's top window is read on each look, its [RevealRule] says what it is, and a
+ * [RevealGate] decides:
+ * - READY: the game's window is up; [onShowing] runs with [Reveal.GAME] as soon as sound starts, once it shows a picture
+ *   (two looks in a row) rather than a black loading screen, or after the rule's [RevealRule.readyCapMs].
+ * - NEEDS_PLAYER: [onShowing] runs at once with [Reveal.PLAYER_NEEDED] (a dialog waits for the player).
+ * - LOADING: the cover stays.
+ * Events arrive on the main thread.
+ */
+class GameScreenWatch private constructor(
+    val packageName: String,
+    private val rule: RevealRule,
+    private val onShowing: (Reveal) -> Unit,
+) {
+    enum class Reveal { GAME, PLAYER_NEEDED }
+
+    /** How much of a frame must be lit to count as a picture, for this runner. */
+    val litShare: Float get() = rule.litShare
+
+    private val gate = RevealGate(rule)
+
+    /** Whether media sound plays now, polled with each look. */
+    fun sound(playing: Boolean) = gate.sound(playing)
+
+    /** What to do about the window in front now; on [RevealGate.Next.LOOK_AT_FRAME], [frame] then says whether it shows a picture. */
+    fun evaluate(window: AccessibilityWindowInfo, root: AccessibilityNodeInfo, screen: Rect, atMillis: Long): RevealGate.Next =
+        act(gate.look(rule.look(scan(window, root, screen), atMillis), atMillis))
+
+    /** [picture] is null when the frame couldn't be looked at; the window being ready then has to do. */
+    fun frame(picture: Boolean?) {
+        act(gate.frame(picture))
+    }
+
+    private fun act(next: RevealGate.Next): RevealGate.Next {
+        when (next) {
+            RevealGate.Next.GAME -> {
+                stop()
+                onShowing(Reveal.GAME)
+            }
+            RevealGate.Next.PLAYER_NEEDED -> {
+                stop()
+                onShowing(Reveal.PLAYER_NEEDED)
+            }
+            RevealGate.Next.WAIT, RevealGate.Next.LOOK_AT_FRAME -> Unit
+        }
+        return next
+    }
+
+    private fun scan(window: AccessibilityWindowInfo, root: AccessibilityNodeInfo, screen: Rect): WindowScan {
+        val screenArea = screen.width().toLong() * screen.height()
+        val bounds = Rect()
+        window.getBoundsInScreen(bounds)
+        val fullScreen = bounds.width().toLong() * bounds.height() >= screenArea * FULL_SHARE
+        var progressBar = false
+        var fullSurface = false
+        var texts = 0
+        var clickables = 0
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue += root
+        var visited = 0
+        while (queue.isNotEmpty() && visited < MAX_NODES) {
+            val node = queue.removeFirst()
+            visited++
+            if (!node.isVisibleToUser) continue
+            val cls = node.className?.toString().orEmpty()
+            if (cls == PROGRESS_BAR || node.rangeInfo != null) progressBar = true
+            if (cls.endsWith("SurfaceView") || cls.endsWith("TextureView")) {
+                node.getBoundsInScreen(bounds)
+                if (bounds.width().toLong() * bounds.height() >= screenArea * FULL_SHARE) fullSurface = true
+            }
+            if (!node.text.isNullOrBlank()) texts++
+            if (node.isClickable) clickables++
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+        }
+        return WindowScan(fullScreen, progressBar, fullSurface, texts, clickables)
+    }
+
+    fun stop() {
+        if (current === this) current = null
+    }
+
+    companion object {
+        /** The launch being watched; null when none (the service then ignores every event). */
+        @Volatile
+        var current: GameScreenWatch? = null
+            private set
+
+        fun start(packageName: String, source: GameSource, onShowing: (Reveal) -> Unit): GameScreenWatch =
+            GameScreenWatch(packageName, RevealRules.forRunner(source, packageName), onShowing).also {
+                current = it
+                GameScreenService.watchStarted()
+            }
+
+        private const val MAX_NODES = 600
+        private const val FULL_SHARE = 0.8
+        private const val PROGRESS_BAR = "android.widget.ProgressBar"
+    }
+}

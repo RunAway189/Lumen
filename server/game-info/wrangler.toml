@@ -1,0 +1,31 @@
+name = "lumen-game-info"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+# served on its workers.dev address (Lumen's built-in default); no per-version preview URLs
+workers_dev = true
+preview_urls = false
+
+# Secrets (never commit them): npx wrangler secret put RAWG_KEY / STATS_TOKEN
+
+[vars]
+MONTHLY_LIMIT = "20000" # RAWG's free plan
+BUDGET_SHARE = "0.9"    # past this share of the month's RAWG limit, RAWG is not asked for new answers (Playnite still is)
+
+# D1 (free plan: 5M reads, 100k writes a day): one global copy of every answer, behind the edge cache, and the month's
+# upstream request counts (RAWG's budget). Create it with `npx wrangler d1 create lumen-game-info`, put the id it prints
+# below, then `npx wrangler d1 migrations apply lumen-game-info --remote`. Without this binding the relay uses the edge
+# cache only and counts per isolate.
+[[d1_databases]]
+binding = "CACHE_DB"
+database_name = "lumen-game-info"
+database_id = "2b0bd647-3633-4b3c-a2ca-337d72d5ea9b"
+migrations_dir = "migrations"
+
+# Cloudflare's rate limiting binding (Wrangler 4.36+): 60 requests a minute per IP, counted per Cloudflare location
+# across isolates. Without it the worker falls back to an in-memory count per isolate (best effort).
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "1002"
+  [ratelimits.simple]
+  limit = 60
+  period = 60

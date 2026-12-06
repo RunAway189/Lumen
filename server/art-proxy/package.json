@@ -1,0 +1,8 @@
+{
+  "name": "lumen-art",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

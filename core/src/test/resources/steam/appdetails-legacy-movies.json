@@ -1,0 +1,35 @@
+{
+ "413150": {
+  "success": true,
+  "data": {
+   "type": "game",
+   "name": "Stardew Valley",
+   "steam_appid": 413150,
+   "short_description": "You&#039;ve inherited your grandfather&#039;s old farm plot in <b>Stardew Valley</b>. Armed with hand-me-down tools &amp; a few coins, you set out to begin your new life.",
+   "developers": ["ConcernedApe"],
+   "publishers": ["ConcernedApe"],
+   "genres": [{"id": "23", "description": "Indie"}, {"id": "3", "description": "RPG"}, {"id": "28", "description": "Simulation"}],
+   "release_date": {"coming_soon": false, "date": "26 Feb, 2016"},
+   "screenshots": [
+    {"id": 0, "path_thumbnail": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/413150/ss_b887651a93b0525739049eb4194f633de2df75be.600x338.jpg?t=1711128146", "path_full": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/413150/ss_b887651a93b0525739049eb4194f633de2df75be.1920x1080.jpg?t=1711128146"}
+   ],
+   "movies": [
+    {
+     "id": 256660296,
+     "name": "Stardew Valley Trailer",
+     "thumbnail": "https://cdn.akamai.steamstatic.com/steam/apps/256660296/movie.293x165.jpg?t=1454099186",
+     "webm": {"480": "http://cdn.akamai.steamstatic.com/steam/apps/256660296/movie480.webm?t=1454099186", "max": "http://cdn.akamai.steamstatic.com/steam/apps/256660296/movie_max.webm?t=1454099186"},
+     "mp4": {"480": "http://cdn.akamai.steamstatic.com/steam/apps/256660296/movie480.mp4?t=1454099186", "max": "http://cdn.akamai.steamstatic.com/steam/apps/256660296/movie_max.mp4?t=1454099186"},
+     "highlight": false
+    },
+    {
+     "id": 256815000,
+     "name": "1.6 Update",
+     "thumbnail": "https://cdn.akamai.steamstatic.com/steam/apps/256815000/movie.293x165.jpg?t=1711128146",
+     "mp4": {"480": "http://cdn.akamai.steamstatic.com/steam/apps/256815000/movie480.mp4?t=1711128146"},
+     "highlight": true
+    }
+   ]
+  }
+ }
+}

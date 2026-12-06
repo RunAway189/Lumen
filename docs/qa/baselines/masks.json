@@ -1,0 +1,103 @@
+{
+ "_comment": "Regions (960x540 px) ignored by tools/qa compare: always-changing content. '*' applies to every screen.",
+ "*": [
+  [
+   20,
+   18,
+   120,
+   52
+  ],
+  [
+   830,
+   18,
+   945,
+   52
+  ]
+ ],
+ "home-spotlight-trailer-card": [
+  [
+   265,
+   68,
+   550,
+   235
+  ],
+  [
+   0,
+   235,
+   960,
+   470
+  ]
+ ],
+ "home-spotlight-activity-card": [
+  [
+   20,
+   140,
+   960,
+   540
+  ]
+ ],
+ "home-spotlight-achievements-card": [
+  [
+   20,
+   140,
+   960,
+   540
+  ]
+ ],
+ "home-spotlight-surprise-card": [
+  [
+   20,
+   430,
+   960,
+   540
+  ]
+ ],
+ "home-spotlight-news-card": [
+  [
+   20,
+   390,
+   960,
+   540
+  ]
+ ],
+ "home-spotlight-store-card": [
+  [
+   20,
+   430,
+   960,
+   540
+  ]
+ ],
+ "activity": [
+  [
+   0,
+   60,
+   960,
+   500
+  ]
+ ],
+ "achievements": [
+  [
+   0,
+   50,
+   960,
+   500
+  ]
+ ],
+ "surprise": [
+  [
+   0,
+   0,
+   960,
+   500
+  ]
+ ],
+ "news": [
+  [
+   0,
+   0,
+   960,
+   500
+  ]
+ ]
+}

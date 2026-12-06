@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Symbols Rounded "apps" (Google, Apache License 2.0) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <group android:translateY="960">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M160,-720a80,80 0 1,0 160,0a80,80 0 1,0 -160,0ZM400,-720a80,80 0 1,0 160,0a80,80 0 1,0 -160,0ZM640,-720a80,80 0 1,0 160,0a80,80 0 1,0 -160,0ZM160,-480a80,80 0 1,0 160,0a80,80 0 1,0 -160,0ZM400,-480a80,80 0 1,0 160,0a80,80 0 1,0 -160,0ZM640,-480a80,80 0 1,0 160,0a80,80 0 1,0 -160,0ZM160,-240a80,80 0 1,0 160,0a80,80 0 1,0 -160,0ZM400,-240a80,80 0 1,0 160,0a80,80 0 1,0 -160,0ZM640,-240a80,80 0 1,0 160,0a80,80 0 1,0 -160,0Z" />
+    </group>
+</vector>

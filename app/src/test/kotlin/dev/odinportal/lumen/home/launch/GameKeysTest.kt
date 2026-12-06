@@ -1,0 +1,287 @@
+package dev.odinportal.lumen.home.launch
+
+import android.view.KeyEvent
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Key routing for Home, Guide and the in-game quick panel (D-1, ADR-0020): what is taken from the game and what isn't. */
+class GameKeysTest {
+    private var now = 10_000L
+    private val host = FakeHost()
+    private val keys = GameKeys({ now }, host)
+
+    private inner class FakeHost : GameKeys.Host {
+        var game = true
+        var paused = false
+        var front = GameKeys.Front.GAME
+        var canShowPanel = true
+        val calls = mutableListOf<String>()
+        var scheduledAt: Long? = null
+        val panel = FakePanel()
+
+        override fun hasGame() = game
+        override fun isPaused() = paused
+        override fun front() = front
+        override fun enterLumen() {
+            calls += "lumen"
+        }
+        override fun requestResume() {
+            calls += "resume"
+        }
+        override fun sendSystemHome() {
+            calls += "home"
+        }
+        override fun openPanel(): Boolean {
+            if (!canShowPanel) return false
+            calls += "panel"
+            keys.panelOpened(panel)
+            return true
+        }
+        override fun schedule(delayMillis: Long) {
+            scheduledAt = now + delayMillis
+        }
+        override fun cancelSchedule() {
+            scheduledAt = null
+        }
+    }
+
+    private inner class FakePanel : GameKeys.Panel {
+        val keysSeen = mutableListOf<String>()
+        var closed = 0
+        var systemKeys = 0
+
+        override fun onKey(keyCode: Int, action: Int, repeatCount: Int) {
+            keysSeen += "$keyCode ${if (action == KeyEvent.ACTION_DOWN) "down" else "up"}${if (repeatCount > 0) " repeat" else ""}"
+        }
+        override fun systemKeyPassed() {
+            systemKeys++
+        }
+        override fun close(immediately: Boolean) {
+            closed++
+            keys.panelClosed(this)
+        }
+    }
+
+    private fun down(code: Int, repeat: Int = 0) = keys.onKey(code, KeyEvent.ACTION_DOWN, repeat)
+    private fun up(code: Int) = keys.onKey(code, KeyEvent.ACTION_UP, 0)
+
+    /** Moves the clock on, running the host's scheduled tick when it comes due. */
+    private fun advance(millis: Long) {
+        val end = now + millis
+        while (true) {
+            val at = host.scheduledAt ?: break
+            if (at > end) break
+            now = at
+            host.scheduledAt = null
+            keys.tick()
+        }
+        now = end
+    }
+
+    private fun tap(code: Int, heldMillis: Long = 60): Pair<Boolean, Boolean> {
+        val d = down(code)
+        advance(heldMillis)
+        return d to up(code)
+    }
+
+    private fun openPanel() {
+        assertTrue(down(KeyEvent.KEYCODE_HOME))
+        advance(DoubleHomeDetector.HOLD_MILLIS)
+        assertTrue(up(KeyEvent.KEYCODE_HOME))
+        assertTrue(keys.panelOpen)
+    }
+
+    @Test
+    fun holdingHomeOpensThePanelAndSendsNoHome() {
+        assertTrue(down(KeyEvent.KEYCODE_HOME))
+        advance(DoubleHomeDetector.HOLD_MILLIS - 1)
+        assertEquals(emptyList<String>(), host.calls)
+        advance(1)
+        assertEquals(listOf("panel"), host.calls)
+        assertTrue(keys.panelOpen)
+        // the system's own repeats and the up of that press are taken, and don't close the panel
+        assertTrue(down(KeyEvent.KEYCODE_HOME, repeat = 1))
+        assertTrue(up(KeyEvent.KEYCODE_HOME))
+        assertTrue(keys.panelOpen)
+        advance(2_000)
+        assertEquals(listOf("panel"), host.calls)
+    }
+
+    @Test
+    fun aShortHomeIsStillTheSystemsOnceTheWindowPasses() {
+        val (downTaken, upTaken) = tap(KeyEvent.KEYCODE_HOME)
+        assertTrue(downTaken)
+        assertTrue(upTaken)
+        advance(DoubleHomeDetector.WINDOW_MILLIS)
+        assertEquals(listOf("home"), host.calls)
+        assertFalse(keys.panelOpen)
+    }
+
+    @Test
+    fun aHomeLetGoBetweenTheWindowAndTheHoldIsTheSystemsAtOnce() {
+        down(KeyEvent.KEYCODE_HOME)
+        advance(400)
+        assertEquals(emptyList<String>(), host.calls)
+        up(KeyEvent.KEYCODE_HOME)
+        assertEquals(listOf("home"), host.calls)
+        advance(1_000)
+        assertEquals(listOf("home"), host.calls)
+    }
+
+    @Test
+    fun homeTwiceStillOpensLumenAndGuideToo() {
+        tap(KeyEvent.KEYCODE_HOME)
+        advance(100)
+        assertTrue(down(KeyEvent.KEYCODE_HOME))
+        assertEquals(listOf("lumen"), host.calls)
+        assertTrue(up(KeyEvent.KEYCODE_HOME))
+        advance(1_000)
+        assertEquals(listOf("lumen"), host.calls)
+
+        host.calls.clear()
+        advance(1_000)
+        assertTrue(down(KeyEvent.KEYCODE_BUTTON_MODE))
+        assertEquals(listOf("lumen"), host.calls)
+    }
+
+    @Test
+    fun theHoldDoesNothingWhileLumenIsOverThePausedGame() {
+        host.paused = true
+        host.front = GameKeys.Front.LUMEN
+        assertTrue(down(KeyEvent.KEYCODE_HOME))
+        advance(1_000)
+        assertEquals(listOf("resume"), host.calls)
+        assertFalse(keys.panelOpen)
+    }
+
+    @Test
+    fun aHoldThatCantShowThePanelIsTheSystemsHome() {
+        host.canShowPanel = false
+        down(KeyEvent.KEYCODE_HOME)
+        advance(DoubleHomeDetector.HOLD_MILLIS)
+        assertEquals(listOf("home"), host.calls)
+        assertFalse(keys.panelOpen)
+    }
+
+    @Test
+    fun withAnotherAppInFrontHomeIsNeverTaken() {
+        host.front = GameKeys.Front.OTHER
+        assertFalse(down(KeyEvent.KEYCODE_HOME))
+        assertFalse(up(KeyEvent.KEYCODE_HOME))
+        assertFalse(down(KeyEvent.KEYCODE_DPAD_DOWN))
+    }
+
+    @Test
+    fun withThePanelClosedTheGameGetsEveryOtherKey() {
+        for (code in listOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK)) {
+            assertFalse(down(code))
+            assertFalse(up(code))
+        }
+    }
+
+    @Test
+    fun whileOpenNoControllerKeyReachesTheGame() {
+        openPanel()
+        val controller = listOf(
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
+            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2,
+            KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR,
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+        )
+        for (code in controller) {
+            assertTrue("down $code", down(code))
+            assertTrue("repeat $code", down(code, repeat = 1))
+            assertTrue("up $code", up(code))
+        }
+        assertTrue(keys.panelOpen)
+        assertEquals("${KeyEvent.KEYCODE_DPAD_UP} down", host.panel.keysSeen.first())
+        assertTrue("${KeyEvent.KEYCODE_DPAD_UP} down repeat" in host.panel.keysSeen)
+        assertTrue("${KeyEvent.KEYCODE_BUTTON_A} up" in host.panel.keysSeen)
+    }
+
+    @Test
+    fun bGoesToThePanelWhichClosesItself() {
+        openPanel()
+        assertTrue(down(KeyEvent.KEYCODE_BUTTON_B))
+        assertEquals(listOf("${KeyEvent.KEYCODE_BUTTON_B} down"), host.panel.keysSeen)
+        host.panel.close()
+        assertFalse(keys.panelOpen)
+        // the up of the press that closed it is still taken: the game never gets half a press
+        assertTrue(up(KeyEvent.KEYCODE_BUTTON_B))
+        assertFalse(down(KeyEvent.KEYCODE_BUTTON_B))
+    }
+
+    @Test
+    fun homeClosesThePanelAndIsNotTheSystemsHome() {
+        openPanel()
+        assertTrue(down(KeyEvent.KEYCODE_HOME))
+        assertEquals(1, host.panel.closed)
+        assertFalse(keys.panelOpen)
+        assertTrue(up(KeyEvent.KEYCODE_HOME))
+        advance(1_000)
+        assertEquals(listOf("panel"), host.calls)
+    }
+
+    @Test
+    fun guideWhileOpenGoesToLumen() {
+        openPanel()
+        assertTrue(down(KeyEvent.KEYCODE_BUTTON_MODE))
+        assertEquals(1, host.panel.closed)
+        assertEquals(listOf("panel", "lumen"), host.calls)
+        assertTrue(up(KeyEvent.KEYCODE_BUTTON_MODE))
+    }
+
+    @Test
+    fun volumeAndPowerStayTheSystemsAndRecentsClosesThePanel() {
+        openPanel()
+        assertFalse(down(KeyEvent.KEYCODE_VOLUME_UP))
+        assertFalse(up(KeyEvent.KEYCODE_VOLUME_UP))
+        assertFalse(down(KeyEvent.KEYCODE_VOLUME_DOWN))
+        assertFalse(down(KeyEvent.KEYCODE_POWER))
+        assertEquals(3, host.panel.systemKeys)
+        assertTrue(keys.panelOpen)
+        assertFalse(down(KeyEvent.KEYCODE_APP_SWITCH))
+        assertFalse(keys.panelOpen)
+    }
+
+    @Test
+    fun aKeyAlreadyDownWhenThePanelOpenedKeepsItsUpForTheGame() {
+        // A held in the game, then Home held to open the panel
+        assertFalse(down(KeyEvent.KEYCODE_BUTTON_A))
+        openPanel()
+        assertFalse(up(KeyEvent.KEYCODE_BUTTON_A))
+        assertFalse(down(KeyEvent.KEYCODE_BUTTON_A, repeat = 3))
+        assertTrue(host.panel.keysSeen.isEmpty())
+    }
+
+    @Test
+    fun thePanelsHomeGoesToLumen() {
+        openPanel()
+        keys.goToLumen()
+        assertFalse(keys.panelOpen)
+        assertEquals(listOf("panel", "lumen"), host.calls)
+        // the rest of that press (the Odin may send Home with it) is not a second press
+        assertTrue(down(KeyEvent.KEYCODE_HOME))
+        assertEquals(listOf("panel", "lumen"), host.calls)
+    }
+
+    @Test
+    fun theGameGoingAwayClosesThePanelAndGivesBackAnOwedHome() {
+        openPanel()
+        host.game = false
+        keys.gameGone()
+        assertFalse(keys.panelOpen)
+        assertEquals(listOf("panel"), host.calls)
+
+        host.game = true
+        tap(KeyEvent.KEYCODE_HOME)
+        host.game = false
+        keys.gameGone()
+        assertEquals(listOf("panel", "home"), host.calls)
+        assertNull(host.scheduledAt)
+    }
+}

@@ -1,0 +1,63 @@
+{
+  "data": {
+    "id": -326243,
+    "name": "Genshin Impact",
+    "summary": "Step into Teyvat.\nA vast world.",
+    "first_release_date": 1601251200,
+    "genres_expanded": [
+      {
+        "name": "Action"
+      },
+      {
+        "name": "RPG"
+      }
+    ],
+    "involved_companies_expanded": [
+      {
+        "developer": true,
+        "publisher": false,
+        "company_expanded": {
+          "name": "miHoYo"
+        }
+      },
+      {
+        "developer": false,
+        "publisher": true,
+        "company_expanded": {
+          "name": "miHoYo"
+        }
+      },
+      {
+        "developer": false,
+        "publisher": true,
+        "company_expanded": {
+          "name": "HoYoverse"
+        }
+      }
+    ],
+    "artworks_expanded": [
+      {
+        "url": "https://media.rawg.io/media/resize/1920/-/games/a1c/a1c4d2b4b8c1f2e1b0a4c1d2e3f4a5b6.jpg",
+        "artwork_type": 2
+      },
+      {
+        "url": "https://media.rawg.io/media/resize/1920/-/screenshots/b2d/b2d3e4f5.jpg",
+        "artwork_type": 1
+      }
+    ],
+    "screenshots_expanded": [
+      {
+        "url": "https://media.rawg.io/media/resize/1920/-/screenshots/aaa/aaa1.jpg",
+        "width": 1920,
+        "height": 1080
+      }
+    ],
+    "aggregated_rating": 84,
+    "rating": 78.4,
+    "websites_expanded": [
+      {
+        "url": "https://play.google.com/store/apps/details?id=com.miHoYo.GenshinImpact"
+      }
+    ]
+  }
+}

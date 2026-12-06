@@ -1,0 +1,127 @@
+package dev.odinportal.lumen.home.screens
+
+import dev.odinportal.lumen.core.library.GameSource
+import dev.odinportal.lumen.core.library.InstallState
+import dev.odinportal.lumen.home.fakes.fakeGame
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** What the Game sources screen and its Settings row say for each state of the folders and exports. */
+class GameSourcesStatusTest {
+    private val gn = "content://x/tree/primary%3ALumen/document/primary%3ALumen%2Fgamenative"
+    private val dd = "content://x/tree/primary%3ALumen/document/primary%3ALumen%2Fdroiddeck"
+    private val roms = "content://x/tree/primary%3AROMs"
+    private val lib = "content://x/tree/primary%3ALumen"
+    private val both = setOf(GameSource.GAMENATIVE, GameSource.DROIDDECK)
+
+    private fun status(
+        installed: Set<GameSource> = both,
+        folders: StoredFolders = StoredFolders(null, null, null, null),
+        lost: Set<String> = emptySet(),
+        games: List<dev.odinportal.lumen.core.library.GameEntry> = emptyList(),
+        romsFound: String? = null,
+    ) = gameSourcesStatus(installed, folders, { it !in lost }, games, romsFound)
+
+    @Test
+    fun nothingSetNeedsFolderAccessForEachInstalledApp() {
+        val s = status()
+        assertFalse(s.accessAllowed)
+        assertTrue(s.accessNeeded)
+        assertEquals(ExportState.NeedsAccess, s.gameNative)
+        assertEquals(ExportState.NeedsAccess, s.droidDeck)
+        assertEquals(RomsState.NotSet, s.roms)
+        assertEquals("Set up", s.summary)
+    }
+
+    @Test
+    fun appsNotInstalledGetNoCardAndFolderAccessIsOptional() {
+        val s = status(installed = emptySet())
+        assertEquals(null, s.gameNative)
+        assertEquals(null, s.droidDeck)
+        assertFalse(s.accessNeeded)
+        assertFalse(s.needsAttention)
+        assertEquals("nothing connected yet", "Set up", s.summary)
+    }
+
+    @Test
+    fun aReadableEmptyFolderIsNotExportingAndInstalledGamesConnectIt() {
+        val folders = StoredFolders(lib, gn, null, null)
+        val installed = setOf(GameSource.GAMENATIVE)
+        assertEquals(ExportState.NotExporting(gn), status(installed, folders).gameNative)
+        assertTrue(status(installed, folders).accessAllowed)
+
+        val games = (1..21).map { fakeGame(it, GameSource.GAMENATIVE) } +
+            // owned on Steam but not installed: not in GameNative's export
+            fakeGame(30, GameSource.GAMENATIVE).copy(installState = InstallState.NOT_INSTALLED) +
+            fakeGame(31, GameSource.ANDROID_NATIVE)
+        val s = status(installed, folders, games = games)
+        assertEquals(ExportState.Connected(gn, 21), s.gameNative)
+        assertFalse(s.needsAttention)
+        assertEquals("GameNative · 21 games", s.summary)
+    }
+
+    @Test
+    fun aFolderWithoutAccessIsLostAndNeedsAttention() {
+        val s = status(setOf(GameSource.GAMENATIVE), StoredFolders(lib, gn, null, roms), lost = setOf(gn, roms))
+        assertEquals(ExportState.AccessLost, s.gameNative)
+        assertEquals(RomsState.AccessLost, s.roms)
+        assertEquals("Set up", s.summary)
+    }
+
+    @Test
+    fun foldersChosenOneByOneBeforeTheLibraryFolderCountAsAllowed() {
+        val s = status(folders = StoredFolders(null, gn, dd, null))
+        assertTrue(s.accessAllowed)
+        assertFalse(status(folders = StoredFolders(null, gn, null, null)).accessAllowed)
+        assertFalse("a library folder Lumen lost access to", status(folders = StoredFolders(lib, null, null, null), lost = setOf(lib)).accessAllowed)
+    }
+
+    @Test
+    fun romsCountSystemsAndGamesAndAnEsDeFolderIsOffered() {
+        val found = "content://x/document/primary%3AROMs"
+        assertEquals(RomsState.Found(found), status(installed = emptySet(), romsFound = found).roms)
+        val folders = StoredFolders(null, null, null, roms)
+        assertEquals(RomsState.Empty(roms), status(installed = emptySet(), folders = folders).roms)
+        val games = listOf("nes", "nes", "psx").mapIndexed { i, system ->
+            fakeGame(i, GameSource.EMULATION).copy(launchExtras = mapOf("system" to system))
+        }
+        val s = status(installed = emptySet(), folders = folders, games = games)
+        assertEquals(RomsState.Connected(roms, systems = 2, games = 3), s.roms)
+        assertTrue(s.accessAllowed)
+        assertEquals("ROMs · 3 games", s.summary)
+    }
+
+    @Test
+    fun severalConnectedSourcesSumTheirGames() {
+        val games = listOf(fakeGame(1, GameSource.GAMENATIVE), fakeGame(2, GameSource.DROIDDECK), fakeGame(3, GameSource.DROIDDECK))
+        val s = status(folders = StoredFolders(lib, gn, dd, null), games = games)
+        assertEquals(ExportState.Connected(dd, 2), s.droidDeck)
+        assertEquals("2 sources · 3 games", s.summary)
+        assertEquals("1 game", gamesLabel(1))
+        assertEquals("1 system", systemsLabel(1))
+    }
+
+    @Test
+    fun oneAppConnectedAndTheOtherNotExportingShowsTheConnectedOne() {
+        val s = status(folders = StoredFolders(lib, gn, dd, null), games = listOf(fakeGame(1, GameSource.GAMENATIVE)))
+        assertEquals(ExportState.NotExporting(dd), s.droidDeck)
+        // the screen still flags DroidDeck; the Settings row shows what works
+        assertTrue(s.needsAttention)
+        assertEquals("GameNative · 1 game", s.summary)
+        // QA 2026-12-05: the Setup check said "Not set" here; the sources work
+        assertTrue(s.working)
+    }
+
+    @Test
+    fun notWorkingUntilASourceConnectsOrWhenAccessIsLost() {
+        assertFalse("nothing set", status().working)
+        assertFalse("folder readable, nothing exported yet", status(folders = StoredFolders(lib, gn, dd, null)).working)
+        assertFalse(
+            "a lost ROMs folder",
+            status(folders = StoredFolders(lib, gn, dd, roms), lost = setOf(roms), games = listOf(fakeGame(1, GameSource.GAMENATIVE))).working,
+        )
+        assertTrue(status(folders = StoredFolders(lib, gn, dd, null), games = listOf(fakeGame(1, GameSource.DROIDDECK))).working)
+    }
+}

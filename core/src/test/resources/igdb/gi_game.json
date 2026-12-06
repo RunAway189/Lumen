@@ -1,0 +1,183 @@
+{
+ "data": {
+  "id": 119277,
+  "name": "Genshin Impact",
+  "summary": "Genshin Impact is an open-world action RPG, where you embark on a journey across Teyvat to find your lost sibling and seek answers from The Seven, the gods of each element. Explore this wondrous world, join forces with a diverse range of characters, and unravel the countless mysteries that Teyvat holds...",
+  "first_release_date": 1601251200,
+  "artworks_expanded": [
+   {
+    "height": 574,
+    "image_id": "ar5q6",
+    "width": 1199,
+    "artwork_type": 1
+   },
+   {
+    "height": 1080,
+    "image_id": "ar5q7",
+    "width": 1920,
+    "artwork_type": 1
+   },
+   {
+    "alpha_channel": true,
+    "height": 2160,
+    "image_id": "ar5qv",
+    "width": 3840,
+    "artwork_type": 1
+   },
+   {
+    "height": 630,
+    "image_id": "ar2ht3",
+    "width": 1200,
+    "artwork_type": 1
+   },
+   {
+    "height": 1110,
+    "image_id": "ar2ht4",
+    "width": 1918,
+    "artwork_type": 1
+   },
+   {
+    "height": 1080,
+    "image_id": "ar2ht6",
+    "width": 1920,
+    "artwork_type": 1
+   },
+   {
+    "height": 1440,
+    "image_id": "ar2ht7",
+    "width": 2560,
+    "artwork_type": 1
+   },
+   {
+    "height": 1440,
+    "image_id": "ar2hta",
+    "width": 2560,
+    "artwork_type": 1
+   },
+   {
+    "height": 1080,
+    "image_id": "ar2jj8",
+    "width": 2500,
+    "artwork_type": 1
+   },
+   {
+    "height": 2160,
+    "image_id": "ar4lln",
+    "width": 3840,
+    "artwork_type": 1
+   },
+   {
+    "height": 1440,
+    "image_id": "ar4lme",
+    "width": 2560,
+    "artwork_type": 1
+   },
+   {
+    "height": 1920,
+    "image_id": "ar4lmf",
+    "width": 1080,
+    "artwork_type": 1
+   },
+   {
+    "height": 5760,
+    "image_id": "ar4lmg",
+    "width": 8640,
+    "artwork_type": 8
+   },
+   {
+    "height": 563,
+    "image_id": "ar4lmh",
+    "width": 1000,
+    "artwork_type": 4
+   },
+   {
+    "height": 563,
+    "image_id": "ar4lmi",
+    "width": 1000,
+    "artwork_type": 4
+   },
+   {
+    "alpha_channel": true,
+    "height": 2160,
+    "image_id": "ar4lmj",
+    "width": 3840,
+    "artwork_type": 2
+   },
+   {
+    "alpha_channel": true,
+    "height": 1385,
+    "image_id": "ar4lxl",
+    "width": 3760,
+    "artwork_type": 7
+   },
+   {
+    "height": 819,
+    "image_id": "ar71kh",
+    "width": 1241,
+    "artwork_type": 2
+   }
+  ],
+  "cover_expanded": {
+   "height": 1600,
+   "image_id": "coa9dy",
+   "width": 1200
+  },
+  "genres_expanded": [
+   {
+    "name": "Role-playing (RPG)"
+   },
+   {
+    "name": "Adventure"
+   }
+  ],
+  "involved_companies_expanded": [
+   {
+    "developer": true,
+    "publisher": true,
+    "company_expanded": {
+     "name": "HoYoverse",
+     "change_date_format": 7
+    }
+   },
+   {
+    "developer": true,
+    "publisher": true,
+    "company_expanded": {
+     "name": "Cognosphere",
+     "start_date_format": 2,
+     "change_date_format": 7
+    }
+   },
+   {
+    "developer": true,
+    "publisher": true,
+    "company_expanded": {
+     "name": "miHoYo",
+     "change_date_format": 7
+    }
+   }
+  ],
+  "screenshots_expanded": [
+   {
+    "height": 1080,
+    "image_id": "sco94a",
+    "width": 1920
+   },
+   {
+    "height": 675,
+    "image_id": "sco94d",
+    "width": 1200
+   },
+   {
+    "height": 1080,
+    "image_id": "sco94f",
+    "width": 1920
+   },
+   {
+    "height": 1080,
+    "image_id": "sco94g",
+    "width": 1920
+   }
+  ]
+ }
+}

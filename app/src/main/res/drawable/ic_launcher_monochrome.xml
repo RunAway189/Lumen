@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Selene's mark (viewBox 14 24 72 72) turned upside down into the 66dp safe zone. -->
+    <group
+        android:scaleX="0.8333333"
+        android:scaleY="-0.8333333"
+        android:translateX="12.333333"
+        android:translateY="104">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M23.109,44.577 A31,31 0 1,0 76.891,44.577 A27,27 0 1,1 23.109,44.577 Z" />
+        <path
+            android:pathData="M41,42 A9,9 0 1,0 59,42 A9,9 0 1,0 41,42 Z"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="3.2" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M46.8,42 A3.2,3.2 0 1,0 53.2,42 A3.2,3.2 0 1,0 46.8,42 Z" />
+    </group>
+</vector>

@@ -1,0 +1,8 @@
+{
+  "name": "lumen-game-info",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

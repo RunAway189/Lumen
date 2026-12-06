@@ -1,0 +1,34 @@
+{
+ "data": [
+  {
+   "id": 119277,
+   "name": "Genshin Impact",
+   "first_release_date": 1601251200
+  },
+  {
+   "id": 266203,
+   "name": "Herbal Remedies",
+   "first_release_date": 1682553600
+  },
+  {
+   "id": 266202,
+   "name": "Scarlet Sand Sojourn",
+   "first_release_date": 1677196800
+  },
+  {
+   "id": 256967,
+   "name": "Genshin Impact: All That Glitters",
+   "first_release_date": 1612310400
+  },
+  {
+   "id": 341808,
+   "name": "Genshin Impact: Paralogism",
+   "first_release_date": 1746576000
+  },
+  {
+   "id": 288670,
+   "name": "Genshin Impact: Blades Weaving Betwixt Brocade",
+   "first_release_date": 1710288000
+  }
+ ]
+}

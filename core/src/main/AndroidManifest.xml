@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Metadata and artwork ingest (ADR-0008); the UI itself never touches the network. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Special access the user grants in Settings > Usage access; never requested at runtime. -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <package android:name="app.gamenative" />
+        <package android:name="com.limelight" />
+        <package android:name="com.droiddeck.launcher" />
+        <package android:name="com.kei.pulse" />
+        <package android:name="com.aure.clustertune" />
+    </queries>
+</manifest>

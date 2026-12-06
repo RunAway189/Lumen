@@ -1,0 +1,122 @@
+{
+ "data": {
+  "id": 178282,
+  "name": "Honkai: Star Rail",
+  "summary": "Honkai: Star Rail is an all-new strategy-RPG title in the Honkai series that takes players on a cosmic adventure across the stars. Hop aboard the Astral Express and experience the galaxy's infinite wonders on this journey filled with adventure and thrill.",
+  "first_release_date": 1682467200,
+  "artworks_expanded": [
+   {
+    "height": 864,
+    "image_id": "ar1e8k",
+    "width": 1536,
+    "artwork_type": 1
+   },
+   {
+    "height": 675,
+    "image_id": "ar4l26",
+    "width": 1200,
+    "artwork_type": 3
+   },
+   {
+    "height": 625,
+    "image_id": "ar4lxm",
+    "width": 1290,
+    "artwork_type": 7
+   },
+   {
+    "height": 1600,
+    "image_id": "ar5ub9",
+    "width": 1200,
+    "artwork_type": 10
+   },
+   {
+    "height": 800,
+    "image_id": "ar68vm",
+    "width": 600,
+    "artwork_type": 10
+   }
+  ],
+  "cover_expanded": {
+   "height": 800,
+   "image_id": "cod0ux",
+   "width": 600
+  },
+  "genres_expanded": [
+   {
+    "name": "Role-playing (RPG)"
+   },
+   {
+    "name": "Turn-based strategy (TBS)"
+   },
+   {
+    "name": "Adventure"
+   }
+  ],
+  "involved_companies_expanded": [
+   {
+    "publisher": true,
+    "company_expanded": {
+     "name": "Cognosphere",
+     "start_date_format": 2,
+     "change_date_format": 7
+    }
+   },
+   {
+    "developer": true,
+    "publisher": true,
+    "company_expanded": {
+     "name": "HoYoverse",
+     "change_date_format": 7
+    }
+   },
+   {
+    "developer": true,
+    "publisher": true,
+    "company_expanded": {
+     "name": "miHoYo",
+     "change_date_format": 7
+    }
+   }
+  ],
+  "screenshots_expanded": [
+   {
+    "height": 864,
+    "image_id": "sceeko",
+    "width": 1536
+   },
+   {
+    "alpha_channel": true,
+    "height": 450,
+    "image_id": "scqv07",
+    "width": 800
+   },
+   {
+    "height": 1080,
+    "image_id": "scqv08",
+    "width": 1920
+   },
+   {
+    "height": 1080,
+    "image_id": "scqv09",
+    "width": 1920
+   }
+  ],
+  "websites_expanded": [
+   {
+    "trusted": true,
+    "url": "https://en.wikipedia.org/wiki/Honkai:_Star_Rail",
+    "type": 3
+   },
+   {
+    "trusted": true,
+    "url": "https://play.google.com/store/apps/details?id=com.HoYoverse.hkrpgoversea",
+    "type": 12
+   },
+   {
+    "trusted": true,
+    "url": "https://store.epicgames.com/p/honkai-star-rail",
+    "type": 16
+   }
+  ]
+ }
+}

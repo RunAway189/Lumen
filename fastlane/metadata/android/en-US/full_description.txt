@@ -1,0 +1,14 @@
+<p>Lumen is a home launcher you drive with the Odin's controls. It gathers your GameNative, DroidDeck, Moonlight, emulator and Android games in one library, made for the Odin's 1920x1080 screen. No root, no unlocked bootloader and no PC needed.</p>
+
+<ul>
+<li><b>Two home views.</b> Spotlight, one row of your games with the focused game's art, logo, stats and screenshots; and Collection, the whole library at a glance.</li>
+<li><b>Every source in one place.</b> L1 / R1 move between All, Android, GameNative, DroidDeck, Moonlight and Emulators. L2 / R2 filter by Favourites, Not played yet, Installed, Recently played and your own collections.</li>
+<li><b>Artwork, details and trailers, automatically</b>, with no key needed. Add your own SteamGridDB key for more choice.</li>
+<li><b>Pause and come back.</b> Press Home twice in a game to return to Lumen; Home again resumes it.</li>
+<li><b>Activity, Captures, News and a Store</b> with free games and sales from Steam, Epic, GOG and Xbox.</li>
+<li><b>Achievements</b> from Steam and RetroAchievements.</li>
+<li><b>Emulators your way</b>, per system or per game, with multi-disc .m3u support and ES-DE import.</li>
+<li><b>Kids' profiles</b> with chosen games, a daily play-time limit and a parent's PIN.</li>
+</ul>
+
+<p>Shizuku and the accessibility service are optional extras; everything works without them.</p>

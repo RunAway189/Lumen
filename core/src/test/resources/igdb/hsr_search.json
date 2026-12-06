@@ -1,0 +1,34 @@
+{
+ "data": [
+  {
+   "id": 178282,
+   "name": "Honkai: Star Rail",
+   "first_release_date": 1682467200
+  },
+  {
+   "id": 423430,
+   "name": "Honkai: Star Rail - Trailblazer Edition",
+   "first_release_date": 1738195200
+  },
+  {
+   "id": 413869,
+   "name": "Honkai: Star Rail - To Roll the Stars in Astropolis",
+   "first_release_date": 1787616000
+  },
+  {
+   "id": 426778,
+   "name": "Honkai: Star Rail - Now, Lay Laughter to All Stars",
+   "first_release_date": 1794355200
+  },
+  {
+   "id": 358980,
+   "name": "Honkai: Star Rail - Before Their Deaths",
+   "first_release_date": 1755043200
+  },
+  {
+   "id": 394848,
+   "name": "Honkai: Star Rail - Unraveled for Daybreak",
+   "first_release_date": 1774396800
+  }
+ ]
+}

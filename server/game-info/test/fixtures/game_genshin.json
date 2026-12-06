@@ -1,0 +1,11 @@
+{"id":326243,"slug":"genshin-impact","name":"Genshin Impact","name_original":"Genshin Impact",
+"description":"<p>Step into Teyvat.</p>","description_raw":"  Step into Teyvat.\nA vast world.  ",
+"metacritic":84,"released":"2020-09-28","tba":false,
+"background_image":"https://media.rawg.io/media/games/a1c/a1c4d2b4b8c1f2e1b0a4c1d2e3f4a5b6.jpg",
+"background_image_additional":"https://media.rawg.io/media/screenshots/b2d/b2d3e4f5.jpg",
+"rating":3.92,"rating_top":4,
+"platforms":[{"platform":{"id":21,"name":"Android","slug":"android"}}],
+"stores":[{"id":1,"url":"","store":{"id":8,"name":"Google Play","slug":"google-play","domain":"play.google.com"}},{"id":2,"url":"","store":{"id":4,"name":"App Store","slug":"apple-appstore"}}],
+"developers":[{"id":1,"name":"miHoYo"}],
+"publishers":[{"id":2,"name":"miHoYo"},{"id":3,"name":" HoYoverse "}],
+"genres":[{"id":4,"name":"Action"},{"id":5,"name":"RPG"}]}

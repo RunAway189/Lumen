@@ -1,0 +1,7 @@
+{"count":2,"next":null,"previous":null,"results":[
+{"id":326243,"slug":"genshin-impact","name":"Genshin Impact","released":"2020-09-28","background_image":"https://media.rawg.io/media/games/a1c/a1c4d2b4b8c1f2e1b0a4c1d2e3f4a5b6.jpg","rating":3.9,"metacritic":null,
+ "platforms":[{"platform":{"id":4,"name":"PC","slug":"pc"}},{"platform":{"id":21,"name":"Android","slug":"android"}},{"platform":{"id":3,"name":"iOS","slug":"ios"}},{"platform":{"id":187,"name":"PlayStation 5","slug":"playstation5"}}]},
+{"id":999001,"slug":"genshin-impact-fan","name":"Genshin Impact Fan Game","platforms":null},
+{"id":-1,"name":"broken"},
+{"id":5,"name":null}
+]}

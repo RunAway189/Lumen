@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Wrapper: picks a real Python 3 (the Windows Store "python3" alias is a stub) and runs qa.py.
+here="$(cd "$(dirname "$0")" && (pwd -W 2>/dev/null || pwd))"
+for py in python python3 py; do
+  if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' 2>/dev/null; then
+    export MSYS_NO_PATHCONV=1
+    exec "$py" "$here/qa.py" "$@"
+  fi
+done
+echo "qa: Python 3.9+ with numpy and Pillow is required" >&2; exit 1

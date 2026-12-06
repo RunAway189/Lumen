@@ -1,0 +1,16 @@
+research/evidence/raw/
+*.apk
+/decompiled/
+.gradle/
+build/
+local.properties
+.kotlin/
+*.iml
+.idea/
+captures/
+.claude/
+build.log
+release.log
+
+# Wrangler local state (account cache)
+.wrangler/

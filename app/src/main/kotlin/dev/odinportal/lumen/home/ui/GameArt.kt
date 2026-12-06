@@ -1,0 +1,713 @@
+package dev.odinportal.lumen.home.ui
+
+import android.graphics.Matrix
+import android.graphics.SweepGradient
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.zIndex
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Dimension
+import coil3.size.Size as CoilSize
+import kotlinx.coroutines.launch
+import dev.odinportal.lumen.core.library.GameSource
+import dev.odinportal.lumen.core.library.InstallState
+import dev.odinportal.lumen.home.shell.ScreenFocus
+import dev.odinportal.lumen.home.shell.lumenFocusable
+import dev.odinportal.lumen.home.theme.Lumen
+import dev.odinportal.lumen.home.theme.LumenAlpha
+import dev.odinportal.lumen.home.theme.LumenFocus
+import dev.odinportal.lumen.home.theme.LumenScale
+import dev.odinportal.lumen.home.theme.LumenSpacing
+import dev.odinportal.lumen.home.theme.su
+import kotlin.math.ceil
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.cos
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import dev.odinportal.lumen.home.theme.LumenEasing
+
+fun GameSource.label(): String = when (this) {
+    GameSource.ANDROID_NATIVE -> "Android"
+    GameSource.GAMENATIVE -> "GameNative"
+    GameSource.MOONLIGHT -> "Moonlight"
+    GameSource.DROIDDECK -> "DroidDeck"
+    GameSource.EMULATION -> "Emulators"
+}
+
+/** Decode width per DESIGN_SYSTEM §9: min(900, ceil(displayPx × focusScale / 16) × 16). */
+fun decodePx(scale: LumenScale, su: Float, focusScale: Float): Int =
+    min(900, (ceil(scale.px(su) * focusScale / 16f) * 16f).toInt())
+
+/**
+ * Selene's adaptive shade depth (`Contrast.cs:11-30`): base 0.42, deepened with the art's brightness up to 0.88.
+ * Without a measured brightness the shades sit at a neutral 0.6.
+ */
+fun shadeStrength(heroBrightness: Float?): Float {
+    if (heroBrightness == null) return 0.6f
+    return (0.42f + (heroBrightness - 0.35f) * 1.5f).coerceIn(0.42f, 0.88f)
+}
+
+/**
+ * The size [ArtImage] asks Coil for: both sides when given; a width alone (logos, full-width pictures) keeps the picture's
+ * own aspect ratio. With neither, Coil decodes at the laid-out size, which is too small for anything drawn zoomed.
+ */
+internal fun artRequestSize(decodeWidth: Int?, decodeHeight: Int?): CoilSize? = when {
+    decodeWidth != null && decodeHeight != null -> CoilSize(decodeWidth, decodeHeight)
+    decodeWidth != null -> CoilSize(Dimension(decodeWidth), Dimension.Undefined)
+    decodeHeight != null -> CoilSize(Dimension.Undefined, Dimension(decodeHeight))
+    else -> null
+}
+
+/** [fallback] replaces the image when [model] fails to load (a missing or unreadable file), so no empty face is left. */
+@Composable
+fun ArtImage(
+    model: String,
+    modifier: Modifier = Modifier,
+    decodeWidth: Int? = null,
+    decodeHeight: Int? = null,
+    contentScale: ContentScale = ContentScale.Crop,
+    filterQuality: FilterQuality = FilterQuality.Medium,
+    alignment: Alignment = Alignment.Center,
+    fallback: (@Composable () -> Unit)? = null,
+    /** When above 0, the picture fades in over this long (cubic out) once it has loaded, as Selene's store pictures do. */
+    fadeInMillis: Int = 0,
+    /** The loaded picture's own width and height (as decoded), for layouts that depend on its shape. */
+    onLoaded: ((Int, Int) -> Unit)? = null,
+) {
+    var failed by remember(model) { mutableStateOf(false) }
+    if (failed && fallback != null) {
+        fallback()
+        return
+    }
+    val context = LocalContext.current
+    val request = remember(model, decodeWidth, decodeHeight) {
+        ImageRequest.Builder(context).data(model).apply {
+            artRequestSize(decodeWidth, decodeHeight)?.let { size(it) }
+        }.build()
+    }
+    val fade = if (fadeInMillis > 0) remember(model) { androidx.compose.animation.core.Animatable(0f) } else null
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    AsyncImage(
+        model = request,
+        contentDescription = null,
+        modifier = if (fade != null) modifier.graphicsLayer { alpha = fade.value } else modifier,
+        alignment = alignment,
+        contentScale = contentScale,
+        filterQuality = filterQuality,
+        onError = { if (fallback != null) failed = true },
+        onSuccess = if (fade != null || onLoaded != null) {
+            { state ->
+                onLoaded?.invoke(state.result.image.width, state.result.image.height)
+                if (fade != null) scope.launch { fade.animateTo(1f, androidx.compose.animation.core.tween(fadeInMillis, easing = dev.odinportal.lumen.home.theme.LumenEasing.CubicOut)) }
+            }
+        } else {
+            null
+        },
+    )
+}
+
+/**
+ * Pre-blurred backdrop: the image decoded once at a tiny size (cached by Coil) and stretched with
+ * bilinear filtering. No live blur.
+ */
+@Composable
+fun BlurredBackdrop(model: String, modifier: Modifier = Modifier, darken: Float = 0.45f) {
+    Box(modifier) {
+        ArtImage(
+            model = model,
+            modifier = Modifier.fillMaxSize(),
+            decodeWidth = 16,
+            decodeHeight = 9,
+            filterQuality = FilterQuality.Low,
+        )
+        Box(Modifier.fillMaxSize().background(Lumen.colors.scrimAt(darken)))
+    }
+}
+
+/**
+ * Full-bleed art for a game with a crossfade pair (≤ 2 decoded heroes), decoded at the window size.
+ * [artAlpha] fades the art toward black (a trailer taking over the background).
+ */
+@Composable
+fun BackgroundStage(
+    game: GameView?,
+    crossfadeMillis: Int,
+    modifier: Modifier = Modifier,
+    artAlpha: () -> Float = { 1f },
+    shades: @Composable BoxScope.() -> Unit = {},
+) {
+    val motion = Lumen.motion
+    Box(modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = artAlpha() }) {
+            Crossfade(targetState = game, animationSpec = motion.fade(crossfadeMillis), label = "stage") { shown ->
+                Box(Modifier.fillMaxSize()) {
+                    if (shown != null) {
+                        val hero = shown.heroArt
+                        val cover = shown.coverArt
+                        when {
+                            hero != null -> ArtImage(hero, Modifier.fillMaxSize())
+                            cover != null -> BlurredBackdrop(cover, Modifier.fillMaxSize())
+                            // no art (yet): the generated cover's colours, never a blown-up app icon
+                            else -> GeneratedBackdrop(shown.entry, Modifier.fillMaxSize(), shown.meta?.dominantColor)
+                        }
+                    }
+                }
+            }
+        }
+        shades()
+    }
+}
+
+/**
+ * A game's [art] (decoded at [decodeWidth] x [decodeHeight]), or its [GeneratedCover] while it has none or the file
+ * can't be read. Art that arrives while the generated cover is on screen fades in over it ([ART_ARRIVAL_FADE_MS]); art
+ * that was already there when the face appeared shows at once. Same size either way, so nothing moves.
+ */
+@Composable
+fun ArtOrGeneratedCover(game: GameView, art: String?, modifier: Modifier, decodeWidth: Int?, decodeHeight: Int?) {
+    // whether this face has shown the generated cover: a plain holder, read and written only here
+    val coverShown = remember(game.id) { booleanArrayOf(art == null) }
+    if (art == null) coverShown[0] = true
+    val arriving = art != null && coverShown[0]
+    val generated = @Composable { GeneratedCover(game.entry, Modifier.fillMaxSize(), game.meta?.dominantColor) }
+    Box(modifier) {
+        if (art == null || arriving) generated()
+        if (art != null) {
+            ArtImage(
+                art,
+                if (arriving) Modifier.fillMaxSize() else Modifier.fillMaxSize().background(Lumen.colors.glass86),
+                decodeWidth,
+                decodeHeight,
+                fallback = generated,
+                fadeInMillis = if (arriving && !Lumen.motion.reduced) ART_ARRIVAL_FADE_MS else 0,
+            )
+        }
+    }
+}
+
+/** Focused-element ring + glow drawn outside the face, compensating for the layer scale. */
+internal fun Modifier.focusRing(
+    progress: () -> Float,
+    currentScale: () -> Float,
+    gapPx: Float,
+    strokePx: Float,
+    cornerPx: Float,
+    color: Color,
+    sweepColors: List<Color>?,
+    sweepPhase: () -> Float,
+): Modifier = drawWithCache {
+    val sweep = sweepColors?.let { colorsList ->
+        SweepGradient(size.width / 2f, size.height / 2f, colorsList.map { it.toArgb() }.toIntArray(), null)
+    }
+    val matrix = Matrix()
+    onDrawWithContent {
+        drawContent()
+        val p = progress()
+        if (p <= 0f) return@onDrawWithContent
+        val s = currentScale()
+        val gap = gapPx / s
+        val stroke = strokePx / s
+        val inset = -gap - stroke / 2f
+        val brush = if (sweep != null) {
+            matrix.setRotate(sweepPhase() * 360f, size.width / 2f, size.height / 2f)
+            sweep.setLocalMatrix(matrix)
+            ShaderBrush(sweep)
+        } else null
+        val topLeft = Offset(inset, inset)
+        val ringSize = Size(size.width - inset * 2, size.height - inset * 2)
+        val radius = CornerRadius((cornerPx + gap) / 1f)
+        if (brush != null) {
+            drawRoundRect(brush, topLeft, ringSize, radius, alpha = p, style = Stroke(stroke))
+        } else {
+            drawRoundRect(color, topLeft, ringSize, radius, alpha = p, style = Stroke(stroke))
+        }
+    }
+}
+
+/** Extra push for the tiles after an open trailer card: its (284 + 14) × 1.5 footprint against a focused tile's. */
+const val TRAILER_CARD_EXTRA_SHIFT_SU =
+    (LumenSpacing.TRAILER_CARD_WIDTH + 14f) * LumenSpacing.TRAILER_CARD_SCALE - LumenSpacing.SPOTLIGHT_PITCH -
+        LumenSpacing.SPOTLIGHT_TILE * (1.3f - 1f)
+
+/**
+ * Spotlight tile (160 su, focus 1.3 grown from the top-left, ring r19 + glow). Followers of the focused
+ * tile are pushed right by [shift] ([animateTileShift]; further after an open trailer card, [cardPush]) so the enlarged
+ * tile keeps its slot; transform-only, read in the layer so focus moves never recompose the row. The tile's own ring
+ * and glow fade out under its opening trailer card ([cardProgress]), whose rounder corner would otherwise leave a
+ * sliver showing.
+ */
+@Composable
+fun SpotlightTile(
+    game: GameView,
+    focus: ScreenFocus,
+    focusKey: String,
+    shift: () -> Float,
+    ambientAllowed: Boolean,
+    cardProgress: () -> Float,
+    cardPush: () -> Float,
+    onActivate: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    shadowAlpha: () -> Float = { 1f },
+) {
+    SpotlightTileFrame(focus, focusKey, shift, ambientAllowed, cardProgress, cardPush, onActivate, onFocusChanged, modifier, glint = true, shadowAlpha = shadowAlpha) {
+        TileContent(game)
+    }
+}
+
+/** A tile's face as the row draws it: its art (or fallback), dimmed with a download badge when not installed. */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.TileContent(game: GameView) {
+    val notInstalled = game.entry.installState == InstallState.NOT_INSTALLED
+    TileFace(game, Modifier.fillMaxSize().notInstalledDim(notInstalled).clip(Lumen.shapes.tileClip))
+    if (notInstalled) DownloadBadge(Modifier.align(Alignment.BottomEnd).padding(end = 8.su, bottom = 8.su))
+}
+
+/**
+ * How far (0 to 1) a Spotlight tile is pushed right for the enlarged focused tile before it ([shifted]), on the focus
+ * curve. The row keeps each tile's state so the trailer card shrinking back onto a tile moves with that tile.
+ */
+@Composable
+fun animateTileShift(shifted: Boolean): State<Float> =
+    animateFloatAsState(if (shifted) 1f else 0f, Lumen.motion.focusSpec(), label = "tileShift")
+
+/** The push of a fully shifted Spotlight tile, in px. */
+fun spotlightTileShiftPx(scale: LumenScale): Float = scale.px(LumenSpacing.SPOTLIGHT_TILE * (LumenFocus.tile.scale - 1f))
+
+/**
+ * One of Selene's section cards at the start of Spotlight's row (Activity, Surprise me, Collection...): a glass face
+ * with an ink-15 edge and the card's mark drawn large, with the same focus as a game's tile.
+ */
+@Composable
+fun SpotlightCardTile(
+    focus: ScreenFocus,
+    focusKey: String,
+    shift: () -> Float,
+    ambientAllowed: Boolean,
+    onActivate: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    icon: LumenIcon,
+    shadowAlpha: () -> Float = { 1f },
+) {
+    SpotlightTileFrame(focus, focusKey, shift, ambientAllowed, { 0f }, { 0f }, onActivate, onFocusChanged, modifier, shadowAlpha = shadowAlpha) {
+        val colors = Lumen.colors
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(Lumen.shapes.tileClip)
+                .background(colors.glass86)
+                .border(Lumen.strokes.hairline, colors.ink15, Lumen.shapes.tileClip),
+            contentAlignment = Alignment.Center,
+        ) {
+            LumenIconImage(icon, colors.ink, Modifier.size(68.su))
+        }
+    }
+}
+
+@Composable
+private fun SpotlightTileFrame(
+    focus: ScreenFocus,
+    focusKey: String,
+    shift: () -> Float,
+    ambientAllowed: Boolean,
+    cardProgress: () -> Float,
+    cardPush: () -> Float,
+    onActivate: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    modifier: Modifier,
+    glint: Boolean = false,
+    /**
+     * The tile's drop shadow, 0 to 1. The first-open fly-in brings it in only as the tile lands: mid-flight the tiles sit
+     * closer than at rest and each one's shadow darkened the right side of the tile before it (user, 2026-12-05).
+     */
+    shadowAlpha: () -> Float = { 1f },
+    content: @Composable androidx.compose.foundation.layout.BoxScope.(progress: () -> Float) -> Unit,
+) {
+    val colors = Lumen.colors
+    val shapes = Lumen.shapes
+    val motion = Lumen.motion
+    val scale = Lumen.scale
+    val strokes = Lumen.strokes
+    var focused by remember { mutableStateOf(false) }
+    val progress by animateFloatAsState(if (focused) 1f else 0f, motion.focusSpec(), label = "tileFocus")
+    val shiftPx = spotlightTileShiftPx(scale)
+    val cardShiftPx = scale.px(TRAILER_CARD_EXTRA_SHIFT_SU)
+    var phase by remember { mutableFloatStateOf(0f) }
+    var pulse by remember { mutableFloatStateOf(LumenFocus.TILE_GLOW_PULSE_MAX) }
+    var shine by remember { mutableFloatStateOf(SHINE_REST) }
+    val animateAmbient = focused && ambientAllowed && !motion.reduced
+    LaunchedEffect(animateAmbient) {
+        if (!animateAmbient) {
+            pulse = LumenFocus.TILE_GLOW_PULSE_MAX
+            shine = SHINE_REST
+            return@LaunchedEffect
+        }
+        ambientFrames(motion) { t ->
+            phase = (t % LumenFocus.RING_SPIN_MS) / LumenFocus.RING_SPIN_MS.toFloat()
+            // from its low point, as Selene's From 0.2 To 0.55 auto-reversing
+            val wave = (1.0 - cos(2.0 * Math.PI * t / LumenFocus.TILE_GLOW_PULSE_MS)) / 2.0
+            pulse = LumenFocus.TILE_GLOW_PULSE_MIN +
+                (LumenFocus.TILE_GLOW_PULSE_MAX - LumenFocus.TILE_GLOW_PULSE_MIN) * wave.toFloat()
+            shine = shineOffset(t % LumenFocus.TILE_SHINE_MS)
+        }
+    }
+    Box(
+        modifier
+            .zIndex(if (focused) 1f else 0f)
+            .graphicsLayer {
+                val s = 1f + (LumenFocus.tile.scale - 1f) * progress
+                scaleX = s
+                scaleY = s
+                translationX = shift() * shiftPx + cardShiftPx * cardPush()
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
+            .size(LumenSpacing.SPOTLIGHT_TILE.su)
+            .lumenDropShadow(shapes.tileFace, Shadow(radius = scale.dp(18f), color = Color.Black, alpha = 0.55f)) { shadowAlpha() }
+            .lumenDropShadow(shapes.tileFace, Shadow(radius = scale.dp(LumenFocus.tile.glowRadiusSu), color = colors.focus)) {
+                pulse * (if (focused) 1f else 0f) * (1f - cardProgress())
+            }
+            // Selene's Ring (and its glow) is set on the selected tile, not animated: it jumps while the tiles zoom
+            .focusRing(
+                progress = { (if (focused) 1f else 0f) * (1f - cardProgress()) },
+                currentScale = { 1f + (LumenFocus.tile.scale - 1f) * progress },
+                gapPx = scale.px(LumenFocus.tile.ringGapSu),
+                strokePx = strokes.focusRingPx,
+                cornerPx = scale.px(14f),
+                color = colors.focus,
+                sweepColors = if (motion.reduced) null else Lumen.brushes.ringSweepColors,
+                sweepPhase = { phase },
+            )
+            .then(if (glint) Modifier.tileGlint(shapes.tileFace, { shine }, { focused }, Lumen.brushes) else Modifier)
+            .lumenFocusable(
+                focus = focus,
+                key = focusKey,
+                onActivate = onActivate,
+                tapActivatesUnfocused = false,
+                onFocusChanged = {
+                    focused = it
+                    onFocusChanged(it)
+                },
+            ),
+    ) {
+        content { progress }
+    }
+}
+
+/** Where Selene's glint is at [t] ms into its 5 s loop, as a share of the tile's width: -1.5 (off left) to 1.5 (off right). */
+internal fun shineOffset(t: Long): Float = when {
+    t < LumenFocus.TILE_SHINE_START_MS -> SHINE_REST
+    t < LumenFocus.TILE_SHINE_START_MS + LumenFocus.TILE_SHINE_SWEEP_MS ->
+        SHINE_REST + 3f * LumenEasing.SineInOut.transform((t - LumenFocus.TILE_SHINE_START_MS).toFloat() / LumenFocus.TILE_SHINE_SWEEP_MS)
+    else -> -SHINE_REST
+}
+
+private const val SHINE_REST = -1.5f
+
+/**
+ * Selene's Shine (`Main.xaml:591-600`): the light band of [brush] (along 1 x 0.6 of the tile) slides across the focused
+ * tile's face by [offset] of its width. The brush and clip are cached; each frame only translates the drawing.
+ */
+private fun Modifier.tileGlint(shape: androidx.compose.ui.graphics.Shape, offset: () -> Float, focused: () -> Boolean, brushes: dev.odinportal.lumen.home.theme.LumenBrushes): Modifier =
+    drawWithCache {
+        val clip = androidx.compose.ui.graphics.Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+        val sweep = brushes.tileShine(size)
+        onDrawWithContent {
+            drawContent()
+            val x = offset()
+            if (!focused() || x <= -1f || x >= 1f) return@onDrawWithContent
+            val dx = x * size.width
+            clipPath(clip) {
+                translate(left = dx) { drawRect(sweep, topLeft = Offset(-dx, 0f), size = size) }
+            }
+        }
+    }
+
+/** Dims the art of a game that isn't installed, focused or not (user, 2026-12-05: the dim never lifts on focus). */
+private fun Modifier.notInstalledDim(notInstalled: Boolean): Modifier =
+    if (!notInstalled) this else graphicsLayer { alpha = LumenAlpha.NOT_INSTALLED }
+
+/** 26 su disc like the trailer sound badge, holding a download arrow: the game is owned but not installed. */
+@Composable
+private fun DownloadBadge(modifier: Modifier) {
+    val colors = Lumen.colors
+    val glyph = colors.ink90
+    Box(
+        modifier
+            .size(26.su)
+            .background(colors.scrim45, Lumen.shapes.circle)
+            .border(Lumen.scale.strokeDp(1f), colors.ink25, Lumen.shapes.circle),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(13.su)) {
+            val w = size.width
+            val h = size.height
+            val stroke = w * 0.13f
+            drawLine(glyph, Offset(w * 0.5f, h * 0.06f), Offset(w * 0.5f, h * 0.64f), stroke, StrokeCap.Round)
+            drawLine(glyph, Offset(w * 0.24f, h * 0.40f), Offset(w * 0.5f, h * 0.66f), stroke, StrokeCap.Round)
+            drawLine(glyph, Offset(w * 0.76f, h * 0.40f), Offset(w * 0.5f, h * 0.66f), stroke, StrokeCap.Round)
+            drawLine(glyph, Offset(w * 0.12f, h * 0.92f), Offset(w * 0.88f, h * 0.92f), stroke, StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+private fun TileFace(game: GameView, modifier: Modifier) {
+    val px = decodePx(Lumen.scale, LumenSpacing.SPOTLIGHT_TILE, LumenFocus.tile.scale)
+    ArtOrGeneratedCover(game, game.tileArt, modifier, px, px)
+}
+
+/**
+ * Selene's trailer card (`HomeNav.cs:2742-2903`): the focused tile widens from 160 to 284 su (16:9) while its zoom
+ * goes from 1.3 to 1.5, both driven by [progress] (measured and drawn, never recomposed). The poster shows until the
+ * video's first frame, then [video] fades in over it ([videoAlpha]). While the video plays, Selene's sound badge
+ * (`Main.xaml` SoundBadge) sits bottom-right showing whether R3 has the sound on ([soundOn]).
+ */
+@Composable
+fun TrailerCard(
+    game: GameView,
+    progress: () -> Float,
+    videoAlpha: () -> Float,
+    modifier: Modifier = Modifier,
+    soundOn: Boolean = false,
+    video: (@Composable (Modifier) -> Unit)? = null,
+    /**
+     * Shrinking back after a move (Selene's SmoothClosePreview): the tile itself goes back to its size, so the card shows
+     * the tile's own face exactly as the row draws it (its art, or its fallback when it has none, dimmed when not
+     * installed; never the trailer's poster or an empty glass face), has no focus ring (the focus has moved on) and ends
+     * at the tile's unfocused size, where the row's tile takes over without a jump.
+     */
+    closing: Boolean = false,
+) {
+    val scale = Lumen.scale
+    val colors = Lumen.colors
+    val shapes = Lumen.shapes
+    val tile = LumenSpacing.SPOTLIGHT_TILE
+    val restZoom = if (closing) 1f else LumenFocus.tile.scale
+    fun zoom(p: Float) = restZoom + (LumenSpacing.TRAILER_CARD_SCALE - restZoom) * p
+    Box(
+        modifier
+            .layout { measurable, _ ->
+                val p = progress()
+                val width = scale.px(tile + (LumenSpacing.TRAILER_CARD_WIDTH - tile) * p).roundToInt()
+                val height = scale.px(tile).roundToInt()
+                val placeable = measurable.measure(Constraints.fixed(width, height))
+                layout(width, height) {
+                    placeable.placeWithLayer(0, 0) {
+                        val z = zoom(p)
+                        scaleX = z
+                        scaleY = z
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        alpha = if (p <= 0f) 0f else 1f
+                    }
+                }
+            }
+            .lumenDropShadow(shapes.tileFace, Shadow(radius = scale.dp(24f), color = Color.Black, alpha = 0.6f))
+            .focusRing(
+                progress = { if (closing) 0f else 1f },
+                currentScale = { zoom(progress()) },
+                gapPx = scale.px(LumenFocus.tile.ringGapSu),
+                strokePx = Lumen.strokes.focusRingPx,
+                cornerPx = scale.px(14f),
+                color = colors.focus,
+                sweepColors = null,
+                sweepPhase = { 0f },
+            ),
+    ) {
+        val face = Modifier.fillMaxSize().clip(shapes.tileClip).background(colors.glass86)
+        Box(face) {
+            val poster = game.trailerPoster ?: game.tileArt
+            if (closing) {
+                // the tile's face at the tile's own decode size, so its art comes from the memory cache in the same frame
+                TileContent(game)
+            } else if (poster != null) {
+                ArtImage(
+                    poster,
+                    Modifier.fillMaxSize(),
+                    decodePx(scale, LumenSpacing.TRAILER_CARD_WIDTH, LumenSpacing.TRAILER_CARD_SCALE),
+                    decodePx(scale, tile, LumenSpacing.TRAILER_CARD_SCALE),
+                )
+            }
+            if (video != null) {
+                video(Modifier.fillMaxSize().graphicsLayer { alpha = videoAlpha() })
+                SoundBadge(soundOn, Modifier.align(Alignment.BottomEnd).padding(end = 15.su, bottom = 15.su).graphicsLayer { alpha = videoAlpha() })
+            }
+        }
+    }
+}
+
+/** 26 su disc, scrim 45 % with a 1 su ink 25 % edge, holding a speaker (sound on) or a muted speaker. */
+@Composable
+private fun SoundBadge(soundOn: Boolean, modifier: Modifier) {
+    val colors = Lumen.colors
+    val glyph = colors.ink90
+    Box(
+        modifier
+            .size(26.su)
+            .background(colors.scrim45, Lumen.shapes.circle)
+            .border(Lumen.scale.strokeDp(1f), colors.ink25, Lumen.shapes.circle),
+        contentAlignment = Alignment.Center,
+    ) {
+        LumenIconImage(if (soundOn) LumenIcon.SOUND else LumenIcon.MUTED, glyph, Modifier.size(17.su))
+    }
+}
+
+/** Library cover (2:3, focus 1.05, ring r16). Without cover art it draws the glass fallback. */
+@Composable
+fun CoverCard(
+    game: GameView,
+    focus: ScreenFocus,
+    focusKey: String,
+    onActivate: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = Lumen.colors
+    val shapes = Lumen.shapes
+    val motion = Lumen.motion
+    val scale = Lumen.scale
+    var focused by remember { mutableStateOf(false) }
+    val progress by animateFloatAsState(if (focused) 1f else 0f, motion.focusSpec(), label = "coverFocus")
+    Box(
+        modifier
+            .zIndex(if (focused) 1f else 0f)
+            .graphicsLayer {
+                val s = 1f + (LumenFocus.cover.scale - 1f) * progress
+                scaleX = s
+                scaleY = s
+            }
+            .size(LumenSpacing.LIBRARY_COVER_WIDTH.su, LumenSpacing.LIBRARY_COVER_HEIGHT.su)
+            .lumenDropShadow(shapes.coverClip, Shadow(radius = scale.dp(LumenFocus.cover.glowRadiusSu), color = colors.focus, alpha = LumenFocus.cover.glowAlpha)) {
+                progress
+            }
+            .focusRing(
+                progress = { progress },
+                currentScale = { 1f + (LumenFocus.cover.scale - 1f) * progress },
+                gapPx = scale.px(LumenFocus.cover.ringGapSu),
+                strokePx = Lumen.strokes.focusRingPx,
+                cornerPx = scale.px(12f),
+                color = colors.focus,
+                sweepColors = null,
+                sweepPhase = { 0f },
+            )
+            .lumenFocusable(
+                focus = focus,
+                key = focusKey,
+                onActivate = onActivate,
+                tapActivatesUnfocused = false,
+                onFocusChanged = {
+                    focused = it
+                    onFocusChanged(it)
+                },
+            ),
+    ) {
+        val cover = game.coverArt
+        val notInstalled = game.entry.installState == InstallState.NOT_INSTALLED
+        val faceModifier = Modifier
+            .fillMaxSize()
+            .notInstalledDim(notInstalled)
+            .clip(shapes.coverClip)
+        ArtOrGeneratedCover(
+            game,
+            cover,
+            if (cover == null) faceModifier.border(Lumen.strokes.hairline, colors.ink15, shapes.coverClip) else faceModifier,
+            decodePx(scale, LumenSpacing.LIBRARY_COVER_WIDTH, LumenFocus.cover.scale),
+            decodePx(scale, LumenSpacing.LIBRARY_COVER_HEIGHT, LumenFocus.cover.scale),
+        )
+        if (notInstalled) DownloadBadge(Modifier.align(Alignment.BottomEnd).padding(end = 10.su, bottom = 10.su))
+    }
+}
+
+/**
+ * A 16:9 media tile (Spotlight's screenshot strip, the details band): glass face r14, ring r17 at −4 and a small
+ * grow on focus (`Main.xaml:1441-1456`). [overlay] draws on top (the trailer's play mark).
+ */
+@Composable
+fun MediaTile(
+    model: String?,
+    widthSu: Float,
+    heightSu: Float,
+    focus: ScreenFocus,
+    focusKey: String,
+    onActivate: () -> Unit,
+    modifier: Modifier = Modifier,
+    focusScale: Float = 1.03f,
+    overlay: @Composable BoxScope.() -> Unit = {},
+) {
+    val colors = Lumen.colors
+    val shapes = Lumen.shapes
+    val motion = Lumen.motion
+    val scale = Lumen.scale
+    var focused by remember { mutableStateOf(false) }
+    val progress by animateFloatAsState(if (focused) 1f else 0f, motion.focusSpec(), label = "mediaFocus")
+    Box(
+        modifier
+            .zIndex(if (focused) 1f else 0f)
+            .graphicsLayer {
+                val s = 1f + (focusScale - 1f) * progress
+                scaleX = s
+                scaleY = s
+            }
+            .size(widthSu.su, heightSu.su)
+            .focusRing(
+                progress = { progress },
+                currentScale = { 1f + (focusScale - 1f) * progress },
+                gapPx = scale.px(4f) - Lumen.strokes.focusRingPx / 2f,
+                strokePx = Lumen.strokes.focusRingPx,
+                cornerPx = scale.px(14f),
+                color = colors.focus,
+                sweepColors = null,
+                sweepPhase = { 0f },
+            )
+            // touch: the first tap focuses, the next opens (as the row's tiles)
+            .lumenFocusable(focus, focusKey, onActivate, tapActivatesUnfocused = false, onFocusChanged = { focused = it }),
+    ) {
+        Box(Modifier.fillMaxSize().clip(shapes.tileFace).background(colors.glass86)) {
+            if (model != null) {
+                ArtImage(model, Modifier.fillMaxSize(), decodePx(scale, widthSu, focusScale), decodePx(scale, heightSu, focusScale))
+            }
+            overlay()
+        }
+    }
+}
