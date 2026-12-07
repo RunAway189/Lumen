@@ -35,7 +35,8 @@ class RaConsolesTest {
 
     @Test
     fun everyLumenSystemHasAConsole() {
-        Emulation.systems.forEach { assertTrue(it.id, RaConsoles.forSystem(it.id, "x.bin") != null) }
+        // (RetroAchievements has no Switch)
+        Emulation.systems.filter { it.id != "switch" }.forEach { assertTrue(it.id, RaConsoles.forSystem(it.id, "x.bin") != null) }
         assertNull(RaConsoles.forSystem("unknown", "x.bin"))
     }
 
