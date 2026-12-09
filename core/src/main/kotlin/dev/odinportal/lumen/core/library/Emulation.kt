@@ -44,6 +44,14 @@ sealed interface EmulatorLaunch {
         val extra: String,
         override val extensions: Set<String>? = null,
     ) : EmulatorLaunch
+
+    /**
+     * Argosy, RomM's Android app (`argosy://launch?path=<path>`, Argosy 2.16+): it starts the emulator set in Argosy,
+     * syncs the game's saves with RomM before and after, and moves to the back when the session ends.
+     */
+    data object Argosy : EmulatorLaunch {
+        override val packageName = "com.nendo.argosy"
+    }
 }
 
 /** A console the ROMs folder can hold: its ES-DE folder names, file types and the emulators that play it, best first. */
@@ -90,6 +98,7 @@ object Emulation {
         EmulatorLaunch.Saf(it, "org.yuzu.yuzu_emu.activities.EmulationActivity", "android.nfc.action.TECH_DISCOVERED", extensions = setOf("nsp", "xci"))
     }
 
+    // a front end, not an emulator: last for every system, so only the player's choice (or nothing else installed) picks it
     val systems: List<EmuSystem> = listOf(
         EmuSystem("nes", "NES", setOf("nes", "famicom"), setOf("nes", "fds", "unf", "unif"), retroArch("fceumm"), setOf("nes")),
         EmuSystem("snes", "SNES", setOf("snes", "sfc", "superfamicom"), setOf("sfc", "smc", "swc", "fig", "bs"), retroArch("snes9x"), setOf("snes")),
@@ -116,7 +125,7 @@ object Emulation {
         EmuSystem("arcade", "Arcade", setOf("arcade", "fbneo", "mame"), setOf("zip", "7z"), retroArch("fbneo"), setOf("arcade")),
         EmuSystem("ngp", "Neo Geo Pocket", setOf("ngp", "ngpc"), setOf("ngp", "ngc"), retroArch("mednafen_ngp"), setOf("neo-geo-pocket", "neo-geo-pocket-color")),
         EmuSystem("wonderswan", "WonderSwan", setOf("wonderswan", "wonderswancolor", "ws", "wsc"), setOf("ws", "wsc"), retroArch("mednafen_wswan"), setOf("wonderswan", "wonderswan-color")),
-    )
+    ).map { it.copy(emulators = it.emulators + EmulatorLaunch.Argosy) }
 
     private val byFolder: Map<String, EmuSystem> = systems.flatMap { s -> s.folders.map { it to s } }.toMap()
 
@@ -189,6 +198,7 @@ object Emulation {
         packageName == BANANA_NATIVE -> "Banana Native"
         packageName == EDEN -> "Eden"
         packageName == EDEN_DUO -> "Eden Duo"
+        packageName == EmulatorLaunch.Argosy.packageName -> "Argosy"
         else -> packageName
     }
 
@@ -211,6 +221,10 @@ object Emulation {
         return if (volume == "primary") "/storage/emulated/0/$path" else "/storage/$volume/$path"
     }
 
+    /** Argosy's launch link for the ROM at [path] on storage (the path query-encoded: spaces, `&`, `#`...). */
+    fun argosyLaunchUri(path: String): Uri =
+        Uri.Builder().scheme("argosy").authority("launch").appendQueryParameter("path", path).build()
+
     /** The launch intent for a ROM: its document [uri] (Lumen holds read access to the folder) and [documentId]. */
     fun intent(emulator: EmulatorLaunch, uri: Uri, documentId: String, title: String): Intent = when (emulator) {
         is EmulatorLaunch.RetroArch -> {
@@ -231,6 +245,10 @@ object Emulation {
             // every version reads (seen on the Odin: a Peanuts build without .nutshell support took the entry for a dump)
             nutshellTitleId(path)?.let { intent.putExtra("title_id", it) }
             intent
+        }
+        is EmulatorLaunch.Argosy -> {
+            val path = requireNotNull(storagePath(documentId)) { "$title isn't on this device's storage, so Argosy can't open it" }
+            Intent(Intent.ACTION_VIEW, argosyLaunchUri(path)).setPackage(emulator.packageName)
         }
         is EmulatorLaunch.Saf -> {
             val intent = Intent(emulator.action).setComponent(ComponentName(emulator.packageName, emulator.activity))

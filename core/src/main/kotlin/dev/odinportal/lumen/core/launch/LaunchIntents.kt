@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import dev.odinportal.lumen.core.library.Emulation
+import dev.odinportal.lumen.core.library.EmulatorLaunch
 import dev.odinportal.lumen.core.library.GameEntry
 import dev.odinportal.lumen.core.library.GameSource
 import dev.odinportal.lumen.core.library.Integrations
@@ -114,7 +115,7 @@ object LaunchIntents {
             )
         }
         requireNotNull(emulator) {
-            "No emulator for ${system.name} is installed. Install " + system.emulators.map { Emulation.emulatorName(it.packageName) }.distinct().joinToString(" or ") + "."
+            "No emulator for ${system.name} is installed. Install " + system.emulators.filter { it !is EmulatorLaunch.Argosy }.map { Emulation.emulatorName(it.packageName) }.distinct().joinToString(" or ") + "."
         }
         val uri = Uri.parse(requireExtra(game, Emulation.EXTRA_DOCUMENT_URI))
         return Emulation.intent(emulator, uri, requireExtra(game, Emulation.EXTRA_DOCUMENT_ID), game.title)
