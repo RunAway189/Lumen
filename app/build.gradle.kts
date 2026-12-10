@@ -44,6 +44,14 @@ android {
     }
 
     signingConfigs {
+        // fork: one debug key for every build (CI and local), so a new test APK installs over the last one and keeps its
+        // data; a generated debug key differs on each CI runner. Debug only: not a secret, never used for a release.
+        getByName("debug") {
+            storeFile = file("debug-fork.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (releaseSigning != null) {
             create("lumenRelease") {
                 storeFile = file(releaseSigning.getProperty("storeFile"))
@@ -58,6 +66,7 @@ android {
         debug {
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = true
