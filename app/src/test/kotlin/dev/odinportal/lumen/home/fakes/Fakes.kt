@@ -900,6 +900,10 @@ class FakeGameProcesses(var clock: Long = 1_000_000L) : dev.odinportal.lumen.hom
     val taskIds = mutableMapOf<String, Int>()
 
     override suspend fun taskId(packageName: String): Int? = taskIds[packageName]
+
+    var gameNativeContainer: String? = null
+
+    override suspend fun gameNativeContainer(): String? = gameNativeContainer
 }
 
 /** What the accessibility service saw of how the game left the front; null: the service is off. */

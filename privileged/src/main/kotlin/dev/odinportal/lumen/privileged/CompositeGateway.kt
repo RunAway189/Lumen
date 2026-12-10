@@ -234,6 +234,15 @@ class CompositeGateway internal constructor(
         return root.taskIdOf(packageName)
     }
 
+    /** Only PServer can read it: GameNative's files are its own, out of Shizuku's (the shell uid's) reach. */
+    override suspend fun gameNativeContainer(): String? {
+        val root = synchronized(lock) { primary.takeIf { started } } ?: return null
+        if (root.state.value == PrivilegedState.Connecting) {
+            withTimeoutOrNull(RUN_STATE_CONNECT_WAIT_MILLIS) { root.state.first { it != PrivilegedState.Connecting } }
+        }
+        return root.gameNativeContainer()
+    }
+
     /**
      * Through Shizuku only: the list written holds other apps' component names, which a PServer command may not carry. It
      * runs once, when Lumen finds its service gone, often just after Lumen started: a Shizuku that is still coming up

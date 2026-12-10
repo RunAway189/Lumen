@@ -280,6 +280,9 @@ interface GameProcesses {
 
     /** The id of [packageName]'s open task, read by a privileged backend; null when none or no backend can read it. */
     suspend fun taskId(packageName: String): Int? = null
+
+    /** The container of the game GameNative has open (`STEAM_1145360`), read as root; null when it can't be read. */
+    suspend fun gameNativeContainer(): String? = null
 }
 
 /** How the game Lumen started left the front, as Lumen's accessibility service saw it since the game was last in front. */

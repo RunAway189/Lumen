@@ -772,6 +772,8 @@ class AndroidGameProcesses(
 
     override suspend fun taskId(packageName: String): Int? = privileged?.taskIdOf(packageName)
 
+    override suspend fun gameNativeContainer(): String? = privileged?.gameNativeContainer()
+
     override fun now(): Long = System.currentTimeMillis()
 
     override fun isRunning(packageName: String, launchedAtMillis: Long): Boolean? =
