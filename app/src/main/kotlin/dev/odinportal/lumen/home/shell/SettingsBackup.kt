@@ -160,7 +160,9 @@ data class SettingsBackup(
             .put("systems", JSONObject(emulators.systems.toSortedMap() as Map<*, *>))
             .put("games", JSONObject(emulators.games.toSortedMap() as Map<*, *>))
             .put("custom", org.json.JSONArray(emulators.custom.map { it.encode() }))
-            .put("runners", JSONObject(emulators.runners.toSortedMap() as Map<*, *>)))
+            .put("runners", JSONObject(emulators.runners.toSortedMap() as Map<*, *>))
+            .put("systemCores", JSONObject(emulators.systemCores.toSortedMap() as Map<*, *>))
+            .put("gameCores", JSONObject(emulators.gameCores.toSortedMap() as Map<*, *>)))
         .put("collections", GameCollection.toJson(collections))
         .put("parental", JSONObject().put("pinSet", parentalPin != null).put("pinHash", parentalPin ?: JSONObject.NULL))
         .put("retroAchievements", JSONObject().put("username", retroAchievementsUser ?: JSONObject.NULL))
@@ -313,6 +315,9 @@ data class SettingsBackup(
                         games = packages(it.optJSONObject("games")),
                         custom = it.optJSONArray("custom")?.let { list -> (0 until list.length()).mapNotNull { i -> dev.odinportal.lumen.core.library.CustomEmulator.decode(list.optString(i)) } }.orEmpty(),
                         runners = if (it.has("runners")) packages(it.optJSONObject("runners")) else current.emulators.runners,
+                        // a backup from before core choices keeps the ones set now
+                        systemCores = if (it.has("systemCores")) packages(it.optJSONObject("systemCores")) else current.emulators.systemCores,
+                        gameCores = if (it.has("gameCores")) packages(it.optJSONObject("gameCores")) else current.emulators.gameCores,
                     )
                 } ?: current.emulators,
                 collections = if (root.has("collections")) GameCollection.fromJson(root.optJSONArray("collections")) else current.collections,
