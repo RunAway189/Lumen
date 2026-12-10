@@ -55,7 +55,8 @@ class RetroArchCoreTest {
         assertEquals("Mesen", Emulation.coreName("mesen"))
         assertEquals("MAME 2003-Plus", Emulation.coreName("mame2003_plus"))
         assertEquals("Beetle PSX HW", Emulation.coreName("mednafen_psx_hw"))
-        Emulation.systems.flatMap(Emulation::coresOf).forEach { assertFalse(it, Emulation.coreName(it) == it) }
+        // every core offered has a name of its own (bsnes is called bsnes)
+        Emulation.systems.flatMap(Emulation::coresOf).filterNot { it == "bsnes" }.forEach { assertFalse(it, Emulation.coreName(it) == it) }
         // one Lumen doesn't know keeps its libretro name
         assertEquals("some_core", Emulation.coreName("some_core"))
     }
