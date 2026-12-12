@@ -116,7 +116,9 @@ object LaunchIntents {
         }
         requireNotNull(emulator) { Emulation.missingEmulatorMessage(system, fileName) }
         val uri = Uri.parse(requireExtra(game, Emulation.EXTRA_DOCUMENT_URI))
-        return Emulation.intent(emulator, uri, requireExtra(game, Emulation.EXTRA_DOCUMENT_ID), game.title)
+        // the core discovery chose for it (its pick, the system's, or the default)
+        val withCore = Emulation.withCore(emulator, system, game.launchExtras[Emulation.EXTRA_CORE])
+        return Emulation.intent(withCore, uri, requireExtra(game, Emulation.EXTRA_DOCUMENT_ID), game.title)
     }
 
     private fun requireExtra(game: GameEntry, key: String): String {
