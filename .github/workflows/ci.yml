@@ -33,6 +33,14 @@ jobs:
       - name: Build
         run: ./gradlew :app:assembleDebug --console=plain
 
+      # fork: every test APK must carry the fork's fixed debug key (app/debug-fork.keystore), or it wouldn't install
+      # over the last one; a wrong key fails the build and no APK is uploaded
+      - name: Check the signing key
+        run: |
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/*.apk | tee certs.txt
+          grep -q "Signer #1 certificate SHA-256 digest: 4f241af2e1ad7fbb5caf6fd2e4777dd5a09421c59937f4e14bb7730abcf92217" certs.txt
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
