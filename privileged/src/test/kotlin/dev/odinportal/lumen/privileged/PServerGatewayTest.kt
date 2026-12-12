@@ -882,6 +882,25 @@ class PServerGatewayTest {
     }
 
     @Test
+    fun theGameGameNativeHasOpenIsReadFromItsContainerLinkAsRoot() = runBlocking {
+        // GameNative's task doesn't say which game it holds: Play on Persona 5 brought Hades back (2026-12-10)
+        val gateway = gateway()
+        gateway.start()
+        transport.execOutput = { "./xuser-STEAM_1145360\n" }
+
+        assertEquals("STEAM_1145360", gateway.gameNativeContainer())
+        assertEquals("readlink /data/data/app.gamenative/files/imagefs/home/xuser", transport.execCommands.single())
+    }
+
+    @Test
+    fun anOddContainerReplyNamesNoGame() {
+        listOf(null, "", "xuser", "./xuser-", "./xuser-STEAM_12;rm", "./xuser-steam_1", "error: no such file").forEach {
+            assertNull(it, GameNativeContainer.parse(it))
+        }
+        assertEquals("GOG_1207658924", GameNativeContainer.parse("/data/x/xuser-GOG_1207658924"))
+    }
+
+    @Test
     fun withShizukuSilentTheCompositeReadsTheTaskAsRoot() = runBlocking {
         // Shizuku installed but not answering (the device, 2026-12-10): Resume got no task and relaunched GameNative
         val composite = composite(FakeGateway(), fallbackAvailable = { true })

@@ -1180,9 +1180,42 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
         }
         deps.scope.launch {
             val taskId = withTimeoutOrNull(PRIVILEGED_LOOK_MILLIS) { deps.processes.taskId(game.packageName) }
-            if (taskId != null && startGame(game, resume = true, taskId = taskId)) return@launch
+            if (taskId != null) {
+                // the task holds whichever game was started in it last: moving it for another game brought that one back
+                // (Hades running, Play on Persona 5 resumed Hades; user, 2026-12-10)
+                val holder = withTimeoutOrNull(PRIVILEGED_LOOK_MILLIS) { gameHoldingRunner(game.packageName) }
+                if (holder != null && holder.id != game.id) {
+                    askToCloseForRunner(holder, game) { closeGame(holder, holder.packageName) { play(game, resume = false) } }
+                    return@launch
+                }
+                if (startGame(game, resume = true, taskId = taskId)) return@launch
+            }
             play(game, resume = resumeIntent)
         }
+    }
+
+    /**
+     * The game open in hosted runner [packageName]'s task: for GameNative the one its open container names (read as root),
+     * else the one Lumen has running in it, or else (Lumen restarted and lost track) the last one played in it. Null when
+     * none is known.
+     */
+    private suspend fun gameHoldingRunner(packageName: String): GameEntry? {
+        if (packageName == Integrations.GAMENATIVE_PACKAGE) {
+            deps.processes.gameNativeContainer()?.let { container ->
+                deps.library.games.value.firstOrNull { it.packageName == packageName && gameNativeContainerOf(it) == container }?.let { return it }
+            }
+        }
+        runningGameId?.let { deps.library.game(it) }?.takeIf { it.packageName == packageName }?.let { return it }
+        return deps.library.games.value
+            .filter { it.packageName == packageName && it.lastPlayedAtMillis != null }
+            .maxByOrNull { it.lastPlayedAtMillis ?: 0L }
+    }
+
+    /** GameNative's name for [game]'s container (`STEAM_1145360`). */
+    private fun gameNativeContainerOf(game: GameEntry): String? {
+        val source = game.launchExtras[Integrations.GAMENATIVE_EXTRA_GAME_SOURCE] ?: return null
+        val appId = game.launchExtras[Integrations.GAMENATIVE_EXTRA_APP_ID] ?: return null
+        return "${source.uppercase()}_$appId"
     }
 
     /** The loading-screen service being turned on (D-4); a launch waits for it. */
@@ -1703,7 +1736,11 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
         }
     }
 
-    private fun askToCloseForRunner(open: GameEntry, game: GameEntry) {
+    private fun askToCloseForRunner(
+        open: GameEntry,
+        game: GameEntry,
+        closeAndPlay: () -> Unit = { closeGame(open) { launch(game, askSource = false) } },
+    ) {
         openDialog(
             ShellDialog(
                 icon = LumenIcon.CLOSE,
@@ -1713,7 +1750,7 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
                 noLabel = "Cancel",
                 warning = true,
                 widthSu = ShellDialog.WIDTH,
-                onYes = { closeGame(open) { launch(game, askSource = false) } },
+                onYes = { closeAndPlay() },
                 onNo = { sounds.play(UiSound.BACK) },
             ),
         )
