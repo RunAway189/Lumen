@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.1
+
+- **Fixed:** with a GameNative game open, Play on another GameNative game brought the open one back (Hades running,
+  Play on Persona 5 showed Hades). It now asks to close the open game first; with root, Lumen reads which game GameNative
+  has open, even after Lumen restarted.
+
 ## 2.1.0
 
 - **Quick Access Menu** (hold Home in a game): Quick settings grew into seven pages, switched with L1 / R1, each keeping

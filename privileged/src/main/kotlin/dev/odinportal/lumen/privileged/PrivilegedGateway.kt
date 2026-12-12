@@ -135,6 +135,9 @@ interface PrivilegedGateway {
     /** The id of [packageName]'s newest task (read-only); null when none, or no backend can read it. */
     suspend fun taskIdOf(packageName: String): Int? = null
 
+    /** The container of the game GameNative has open (`STEAM_1145360`), read as root; null when no backend can read it. */
+    suspend fun gameNativeContainer(): String? = null
+
     /**
      * Puts Lumen's own accessibility service back in Android's enabled list (a force-stop of Lumen takes it out, D-4). The
      * caller names nothing; a backend that can't write secure settings says [AccessibilityEnableResult.Unavailable].

@@ -25,6 +25,7 @@ internal class PServerExecCommand private constructor(val text: String) {
     companion object {
         fun resolveCgroup(packageName: String) = PServerExecCommand(AppCgroupFreeze.resolveCommand(packageName))
         fun taskOf(packageName: String) = PServerExecCommand(AppTaskLookup.command(packageName))
+        fun gameNativeContainer() = PServerExecCommand(GameNativeContainer.COMMAND)
         fun freeze(uid: String, freeze: Boolean) = PServerExecCommand(AppCgroupFreeze.freezeCommand(uid, freeze))
         fun setHomeProtection(on: Boolean) = PServerExecCommand(HomeButtonProtection.setCommand(on))
         fun readHomeProtection() = PServerExecCommand(HomeButtonProtection.readCommand())

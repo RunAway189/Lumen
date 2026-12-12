@@ -194,6 +194,9 @@ class PServerGateway internal constructor(
         return AppTaskLookup.parse(execRaw(PServerExecCommand.taskOf(packageName)))
     }
 
+    /** GameNative's open game's container, read as root ([GameNativeContainer]); null without a connection. */
+    override suspend fun gameNativeContainer(): String? = GameNativeContainer.parse(execRaw(PServerExecCommand.gameNativeContainer()))
+
     /**
      * Freezes or thaws the package's whole process subtree through the cgroup freezer. The name is validated and used only
      * to read the app's uid; the uid is validated to integers before the write (ADR-0021, [AppCgroupFreeze]).
