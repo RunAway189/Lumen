@@ -75,6 +75,7 @@ import dev.odinportal.lumen.home.theme.SeleneWallpapers
 import dev.odinportal.lumen.home.update.UpdateStatus
 import dev.odinportal.lumen.core.library.SafLocation
 import androidx.core.net.toUri
+import dev.odinportal.lumen.home.screens.label
 import dev.odinportal.lumen.home.screens.treeFolderLabel
 import dev.odinportal.lumen.home.update.updateNotice
 import kotlinx.coroutines.flow.first
@@ -539,7 +540,7 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
                 val count = mediaCount(state.done, state.total)
                 downloadCard = DownloadCard(
                     title = DOWNLOAD_CARD_TITLE,
-                    line = listOfNotNull(state.currentTitle, count).joinToString(" · "),
+                    line = listOfNotNull(state.currentTitle, listOfNotNull(state.phase?.label(), count).joinToString(" ")).joinToString(" · "),
                     count = count,
                     done = state.done,
                     total = state.total,

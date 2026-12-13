@@ -40,9 +40,13 @@ data class GameMetadata(
     val steamAppId: Int? = null,
 )
 
+/** What a pass over a library with a RomM server is at: each ROM comes once in each phase. */
+enum class IngestPhase { COVERS, ART, TRAILERS }
+
 sealed interface IngestState {
     data object Idle : IngestState
-    data class Running(val done: Int, val total: Int, val currentTitle: String?) : IngestState
+    /** [done] of [total] in [phase]; a pass that isn't split into phases has none. */
+    data class Running(val done: Int, val total: Int, val currentTitle: String?, val phase: IngestPhase? = null) : IngestState
     /** Waiting for [reason]; a pause the player chose ([IngestPolicy.PAUSE_USER]) keeps the pass's [done] of [total]. */
     data class Paused(val reason: String, val done: Int = 0, val total: Int = 0) : IngestState
 }

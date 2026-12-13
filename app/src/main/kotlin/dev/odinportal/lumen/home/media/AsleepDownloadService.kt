@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import dev.odinportal.lumen.core.metadata.IngestPolicy
+import dev.odinportal.lumen.home.screens.label
 
 /**
  * Keeps the game media downloads going while the device sleeps (user, 2026-12-07): a data-sync foreground service holding a
@@ -96,7 +97,7 @@ class AsleepDownloadService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_sym_downloading)
             .setContentTitle("Downloading game media")
-            .setContentText(running?.let { "${it.done} of ${it.total}" + (it.currentTitle?.let { t -> " · $t" } ?: "") })
+            .setContentText(running?.let { listOfNotNull(it.phase?.label(), "${it.done} of ${it.total}").joinToString(" ") + (it.currentTitle?.let { t -> " · $t" } ?: "") })
             .apply { if (running != null && running.total > 0) setProgress(running.total, running.done, false) }
             .setOngoing(true)
             .setOnlyAlertOnce(true)
