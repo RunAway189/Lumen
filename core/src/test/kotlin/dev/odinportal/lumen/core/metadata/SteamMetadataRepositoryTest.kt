@@ -125,7 +125,7 @@ class SteamMetadataRepositoryTest {
         source.games = listOf(aladdinRom())
         val (_, repo) = start(romm = romm)
 
-        val metadata = awaitMetadata(repo, "rom:snes:aladdin")
+        val metadata = awaitFetchedAfter(repo, "rom:snes:aladdin", 0)
 
         assertEquals("romm", metadata.source)
         assertTrue("IGDB's text through RomM's match", metadata.description!!.startsWith("Genshin Impact"))
@@ -182,7 +182,7 @@ class SteamMetadataRepositoryTest {
         source.games = listOf(aladdinRom())
         val (_, repo) = start(romm = romm)
 
-        val metadata = awaitMetadata(repo, "rom:snes:aladdin")
+        val metadata = awaitFetchedAfter(repo, "rom:snes:aladdin", 0)
 
         assertTrue(cover in romm.fetched)
         assertEquals("romm", metadata.source)
@@ -225,6 +225,82 @@ class SteamMetadataRepositoryTest {
         delay(500)
         assertEquals("My pick", db.metadataDao().match(id)!!.matchedTitle)
         assertEquals("My text", db.metadataDao().get(id)!!.description)
+    }
+
+    /** Every ROM shows with RomM's own text and cover before any provider on the internet is asked; trailers come last. */
+    @Test
+    fun romsShowWithRomMsDetailsFirstAndTheSlowRestComesAfter() = runBlocking {
+        val covers = (1..3).map { "https://romm.test/assets/romm/resources/roms/1/$it/cover/big.png" }
+        val romm = FakeRomM(
+            games = (1..3).associate {
+                "snes|Game $it.sfc" to RomMGameInfo(romId = it, name = "Game $it", igdbId = 119277, sgdbId = 42, summary = "RomM text $it", coverUrl = covers[it - 1])
+            },
+            pictures = covers.associateWith { jpeg(600, 900) },
+        )
+        val shownAtFirstRequest = java.util.concurrent.atomic.AtomicReference<List<String?>>()
+        http.wait = { url ->
+            if (shownAtFirstRequest.get() == null) {
+                shownAtFirstRequest.set((1..3).map { n -> db.metadataDao().get("rom:snes:$n")?.description })
+            }
+        }
+        serveGenshinOnIgdbAndYouTube()
+        serveSteamPersona()
+        source.games = listOf(gameNativeSteam()) + (1..3).map { n ->
+            aladdinRom().copy(
+                id = "rom:snes:$n",
+                title = "Game $n",
+                launchExtras = mapOf(
+                    dev.odinportal.lumen.core.library.Emulation.EXTRA_SYSTEM to "snes",
+                    dev.odinportal.lumen.core.library.Emulation.EXTRA_DOCUMENT_ID to "primary:Roms/snes/Game $n.sfc",
+                ),
+            )
+        }
+        val (library, repo) = start(romm = romm, sgdbKey = "0123456789abcdef0123456789abcdef")
+        val states = Collections.synchronizedList(mutableListOf<IngestState.Running>())
+        scope.launch(Dispatchers.Unconfined) { repo.ingestState.collect { if (it is IngestState.Running) states += it } }
+        // the shell asks for the whole library, in its own order, whenever the library changes
+        repo.requestIngest(library.games.value.map { it.id })
+
+        withTimeout(60_000) { while (!(1..3).all { (db.metadataDao().get("rom:snes:$it")?.trailerCheckedAt ?: 0L) > 0 }) delay(50) }
+
+        assertEquals(listOf("RomM text 1", "RomM text 2", "RomM text 3"), shownAtFirstRequest.get())
+        val requested = synchronized(http.requested) { http.requested.toList() }
+        assertEquals("one look each", 3, requested.count { "youtube.com" in it })
+        assertTrue("the Steam game too", requested.any { "appdetails" in it })
+        assertTrue("trailers after every game's art", requested.indexOfFirst { "youtube.com" in it } > requested.indexOfLast { it.endsWith("/api/igdb/game/119277") })
+        assertFalse("RomM named the SteamGridDB game", requested.any { "search/autocomplete" in it })
+        assertFalse("RomM has the cover", requested.any { "grids/game/42" in it && "600x900" in it })
+        val phases = synchronized(states) { states.toList() }.groupBy { it.phase }
+        assertEquals(listOf(IngestPhase.COVERS, IngestPhase.ART, IngestPhase.TRAILERS), phases.keys.toList())
+        assertEquals("each phase counts its own games", listOf(3, 4, 3), phases.values.map { p -> p.last().total })
+        assertTrue(phases.values.flatten().all { it.done < it.total })
+        val done = repo.all.value.getValue("rom:snes:1")
+        assertTrue(done.description!!.startsWith("Genshin Impact"))
+        assertTrue(done.fetchedAtMillis > 0)
+    }
+
+    /** Lumen closed after the first pass: the next start fetches the rest. */
+    @Test
+    fun aRomShownOnlyWithRomMsDetailsIsFinishedAtTheNextStart() = runBlocking {
+        serveGenshinOnIgdbAndYouTube()
+        val id = "rom:snes:aladdin"
+        artRoot.resolve(".romm-match").writeText("https://romm.test\n$now")
+        db.metadataDao().upsertMatch(MetadataMatchEntity(id, "romm", "7", "Disney's Aladdin", manual = false, updatedAt = now, igdbId = 119277))
+        db.metadataDao().upsert(
+            MetadataMapping.statusRow(id, MetadataStatus.OK, 0, IngestPolicy.ART_PENDING_FETCHED_AT).copy(coverUri = "file:///gone/cover.webp", source = "romm"),
+        )
+        val cover = "https://romm.test/assets/romm/resources/roms/1/7/cover/big.png"
+        val romm = FakeRomM(
+            games = mapOf("snes|Aladdin (USA).sfc" to RomMGameInfo(romId = 7, name = "Disney's Aladdin", igdbId = 119277, coverUrl = cover)),
+            pictures = mapOf(cover to jpeg(600, 900)),
+        )
+        source.games = listOf(aladdinRom())
+        val (_, repo) = start(romm = romm)
+
+        val metadata = awaitFetchedAfter(repo, id, 0)
+
+        assertTrue(metadata.description!!.startsWith("Genshin Impact"))
+        assertTrue(metadata.logoUri != null)
     }
 
     /** A ROM the server doesn't have: Lumen's own exact-name search, as before. */

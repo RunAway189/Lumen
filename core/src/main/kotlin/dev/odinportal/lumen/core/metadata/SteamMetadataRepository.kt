@@ -159,7 +159,14 @@ class SteamMetadataRepository(
     private val forced = mutableSetOf<String>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val pauseReason = MutableStateFlow<String?>(null)
-    @Volatile private var completed = 0
+    /** The queued games whose next fetch is only RomM's cover, and those left with only a trailer to find. Guarded by [queue]. */
+    private val coversFirst = mutableSetOf<String>()
+    private val trailersLast = mutableSetOf<String>()
+    private val doneIn = IntArray(IngestPhase.entries.size)
+    private var inFlightPhase = IngestPhase.ART
+
+    /** A RomM server is set up: the pass goes by phases ([inPhases]). */
+    @Volatile private var rommSetUp = false
 
     /** The game being fetched's progress, shown again when a pause in the middle of it ends. */
     @Volatile private var lastRunning: IngestState.Running? = null
@@ -175,6 +182,9 @@ class SteamMetadataRepository(
      * Game art turned on): such a row stays OK, so its backoff is kept here rather than in Room.
      */
     private val pendingFailures = ConcurrentHashMap<String, IngestPolicy.PendingFailure>()
+
+    /** The ROMs shown with RomM's own details this run ([showRomMFirst]), whose whole fetch comes after every other game. */
+    private val shownFirst: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** The network was unreachable: the queue waits (nothing is marked failed) until [retryDue]. */
     @Volatile private var offline = false
@@ -267,10 +277,10 @@ class SteamMetadataRepository(
             val wanted = wanted() ?: return@launch
             val room = roomForEvicted()
             val known = library.games.value.associateBy { it.id }
-            enqueueFront(
-                gameIds.distinct().filter { it != inFlight && known[it]?.let { g -> wanted.covers(g) } != false && isDueFor(rows[it], now, wanted, room) },
-                force = false,
-            )
+            val due = gameIds.distinct()
+                .filter { it != inFlight && known[it]?.let { g -> wanted.covers(g) } != false && isDueFor(rows[it], now, wanted, room) }
+            rommSetUp = romm?.address() != null
+            enqueueFront(inPhases(due, known, rows), force = false)
         }
     }
 
@@ -294,7 +304,8 @@ class SteamMetadataRepository(
         // the server's address, then when the pass began
         val begun = marker.takeIf { it.isFile }?.readLines()?.takeIf { it.firstOrNull() == address }?.getOrNull(1)?.toLongOrNull()
         val since = begun?.takeIf { !always } ?: clock()
-        val sources = metadataDao.getAll().associate { it.gameId to it.source }
+        rommSetUp = true
+        val rows = metadataDao.getAll().associateBy { it.gameId }
         val roms = library.games.value
             .filter { it.source == GameSource.EMULATION && wanted.covers(it) }
             .map { it.id }
@@ -302,17 +313,45 @@ class SteamMetadataRepository(
                 val match = metadataDao.match(id) ?: return@filter true
                 when {
                     match.manual -> false
-                    match.provider == MetadataProviders.ROMM -> sources[id] != MetadataProviders.ROMM
+                    match.provider == MetadataProviders.ROMM -> rows[id]?.source != MetadataProviders.ROMM
                     else -> match.updatedAt < since
                 }
             }
         artRoot.mkdirs()
         marker.writeText("$address\n$since")
-        enqueueFront(roms, force = true)
+        // one already shown this run keeps its place, and the one being fetched goes last: their slow rest waits for the others
+        val (asking, rest) = roms.filterNot { it in shownFirst }.partition { it == inFlight }
+        enqueueFront(inPhases(rest, library.games.value.associateBy { it.id }, rows), force = true)
+        asking.forEach { enqueueLast(it, force = true) }
+        wake.trySend(Unit)
     }
 
     /** With "Installed games only", a game that isn't installed gets no downloads (only a forced refresh fetches it). */
     private fun MediaDownloads.covers(game: GameEntry): Boolean = !installedOnly || game.installState == InstallState.INSTALLED
+
+    /**
+     * [ids] in the order a library with a RomM server fills in: ROMs without a cover (RomM has it at once), then the other
+     * games, the ROMs waiting for the rest of their art, and the ROMs with only a trailer to find. Otherwise as they are.
+     */
+    private fun inPhases(ids: List<String>, games: Map<String, GameEntry>, rows: Map<String, MetadataEntity>): List<String> {
+        if (!rommSetUp) return ids
+        val places = ids.associateWith { id ->
+            val row = rows[id]
+            when {
+                games[id]?.source != GameSource.EMULATION || row?.artEvicted == true -> 1
+                row?.coverUri == null -> if (id in shownFirst) 2 else 0
+                row.fetchedAtMillis == IngestPolicy.ART_PENDING_FETCHED_AT -> 2
+                row.status == MetadataStatus.OK -> 3
+                else -> 1
+            }
+        }
+        synchronized(queue) {
+            // [rows] may be older than a fetch that ended meanwhile
+            coversFirst += places.filterValues { it == 0 }.keys.filter { it !in shownFirst }
+            trailersLast += places.filterValues { it == 3 }.keys
+        }
+        return ids.sortedBy { places.getValue(it) }
+    }
 
     private fun enqueueFront(front: List<String>, force: Boolean) {
         if (front.isEmpty()) return
@@ -328,6 +367,8 @@ class SteamMetadataRepository(
     private fun dropQueue() = synchronized(queue) {
         queue.clear()
         forced.clear()
+        coversFirst.clear()
+        trailersLast.clear()
         publishPending()
     }
 
@@ -358,8 +399,8 @@ class SteamMetadataRepository(
      */
     private fun pausedState(): IngestState.Paused? = when {
         userPaused() -> {
-            val left = synchronized(queue) { queue.size + if (inFlight != null) 1 else 0 }
-            IngestState.Paused(IngestPolicy.PAUSE_USER, completed, completed + left)
+            val (done, total) = progress()
+            IngestState.Paused(IngestPolicy.PAUSE_USER, done, total)
         }
         else -> pauseReason.value?.let { IngestState.Paused(it) }
     }
@@ -377,6 +418,7 @@ class SteamMetadataRepository(
         withContext(ingestDispatcher) {
             artRoot.listFiles()?.forEach { it.deleteRecursively() }
             pendingFailures.clear()
+            shownFirst.clear()
             for (row in metadataDao.getAll()) {
                 if (row.status != MetadataStatus.OK) continue
                 // evicted art comes back too: the cache is empty now
@@ -849,11 +891,13 @@ class SteamMetadataRepository(
         val now = clock()
         val wanted = wanted() ?: return
         val room = roomForEvicted()
-        val due = games
+        rommSetUp = romm?.address() != null
+        val dueIds = games
             .filter { wanted.covers(it) }
             .filter { isDueFor(rows[it.id], now, wanted, room) || IngestPolicy.isStaleStreamHostApp(it.source.name, it.title, rows[it.id]) }
             .sortedWith(compareByDescending<GameEntry> { it.lastPlayedAtMillis ?: Long.MIN_VALUE })
             .map { it.id }
+        val due = inPhases(dueIds, games.associateBy { it.id }, rows)
         // a failure still in its backoff: look again when it ends (only while Lumen stays open)
         val ids = games.mapTo(HashSet()) { it.id }
         nextRetryAt(rows.values.filter { it.gameId in ids }, now)?.let(::scheduleRetry)
@@ -883,11 +927,32 @@ class SteamMetadataRepository(
     private fun poll(): Pair<String, Boolean>? = synchronized(queue) {
         val id = queue.removeFirstOrNull() ?: return null
         inFlight = id
+        inFlightPhase = phaseOf(id)
+        coversFirst -= id
+        trailersLast -= id
         publishPending()
         id to forced.remove(id)
     }
 
+    /** The phase [gameId]'s next fetch belongs to; one asked for again (forced) is fetched whole. Call with the queue's lock. */
+    private fun phaseOf(gameId: String): IngestPhase = when {
+        gameId in coversFirst -> IngestPhase.COVERS
+        gameId in trailersLast && gameId !in forced -> IngestPhase.TRAILERS
+        else -> IngestPhase.ART
+    }
+
+    /** Done and total of the phase under way: every ROM still to get its cover counts in the art to come as well. */
+    private fun progress(): Pair<Int, Int> = synchronized(queue) {
+        val phase = if (inFlight != null) inFlightPhase else queue.firstOrNull()?.let(::phaseOf) ?: inFlightPhase
+        val left = queue.count { if (phase == IngestPhase.ART) phaseOf(it) != IngestPhase.TRAILERS else phaseOf(it) == phase }
+        val done = doneIn[phase.ordinal]
+        done to done + left + if (inFlight != null) 1 else 0
+    }
+
+    private fun resetProgress() = synchronized(queue) { doneIn.fill(0) }
+
     private fun finishInFlight() = synchronized(queue) {
+        inFlight?.let { coversFirst -= it }
         inFlight = null
         lastRunning = null
         publishPending()
@@ -898,10 +963,23 @@ class SteamMetadataRepository(
         queue.remove(gameId)
         queue.addFirst(gameId)
         if (force) forced += gameId
+        when (inFlightPhase) {
+            IngestPhase.COVERS -> coversFirst += gameId
+            IngestPhase.TRAILERS -> trailersLast += gameId
+            IngestPhase.ART -> Unit
+        }
         publishPending()
     }
 
-    private fun queued(): Int = synchronized(queue) { queue.size }
+    /** Puts [gameId] behind every other game: the slower rest of a game that already shows. */
+    private fun enqueueLast(gameId: String, force: Boolean, trailerOnly: Boolean = false) = synchronized(queue) {
+        if (gameId !in queue) {
+            queue.addLast(gameId)
+            if (trailerOnly) trailersLast += gameId
+        }
+        if (force) forced += gameId
+        publishPending()
+    }
 
     private suspend fun drain() {
         while (true) {
@@ -920,7 +998,8 @@ class SteamMetadataRepository(
                 val staleHostApp = game != null &&
                     IngestPolicy.isStaleStreamHostApp(game.source, game.customTitle?.takeIf { it.isNotBlank() } ?: game.title, row)
                 if (!force && !staleHostApp && !isDueFor(row, clock(), wanted, roomForEvicted())) continue
-                val running = IngestState.Running(completed, completed + queued() + 1, title)
+                val (done, total) = progress()
+                val running = IngestState.Running(done, total, title, inFlightPhase.takeIf { rommSetUp })
                 lastRunning = running
                 ingest.value = running
                 try {
@@ -949,14 +1028,14 @@ class SteamMetadataRepository(
             if (wentOffline) {
                 requeue(gameId, force)
                 offline = true
-                completed = 0
+                resetProgress()
                 ingest.value = IngestState.Paused(IngestPolicy.PAUSE_OFFLINE)
                 scheduleRetry(clock() + IngestPolicy.offlineRetryDelay(offlineRetries++))
                 return
             }
-            completed++
+            synchronized(queue) { doneIn[inFlightPhase.ordinal]++ }
         }
-        completed = 0
+        resetProgress()
         if (pauseReason.value == null) ingest.value = pausedState() ?: IngestState.Idle
     }
 
@@ -1072,6 +1151,10 @@ class SteamMetadataRepository(
         val sgdb = if (wanted.gameArt) sgdbAccess() else null
 
         var match = resolveMatch(game, title, sgdb, force)
+        if (showRomMFirst(gameId, match, existing, wanted)) {
+            enqueueLast(gameId, force)
+            return
+        }
         var collected = collect(match, title, sgdb)
         if (collected == null && match.provider == MetadataProviders.STEAM && match.byTitle) {
             match = searchIgdbFor(game, title)
@@ -1082,7 +1165,10 @@ class SteamMetadataRepository(
         }
         if (!wanted.gameArt) collected = collected?.withoutImages()
         var trailerCheckedAt = 0L
-        if (collected != null && collected.trailers.isEmpty() && wanted.trailers) {
+        // YouTube is the slowest to ask: a RomM game's trailer is looked up once every game has its art
+        val trailerLater = match.provider == MetadataProviders.ROMM && wanted.trailers && wanted.gameArt &&
+            clock() - (existing?.trailerCheckedAt ?: 0L) >= IngestPolicy.TRAILER_LOOKUP_MS
+        if (collected != null && collected.trailers.isEmpty() && wanted.trailers && !trailerLater) {
             val lookup = youtubeTrailers(title, existing)
             trailerCheckedAt = lookup.checkedAt
             val found = if (wanted.gameArt) lookup.trailers else lookup.trailers.map { it.copy(posterUri = null) }
@@ -1135,6 +1221,58 @@ class SteamMetadataRepository(
         )
         metadataDao.upsert(MetadataMapping.toEntity(metadata, built.bytes, trailerCheckedAt = trailerCheckedAt))
         gameDir.listFiles()?.filter { it.name != stamp }?.forEach { it.deleteRecursively() }
+        if (trailerLater && collected != null) enqueueLast(gameId, force = false, trailerOnly = true)
+    }
+
+    /**
+     * Shows a ROM without a cover yet with what the player's own RomM server has (text, cover, a screenshot behind it),
+     * before any provider on the internet is asked, so a whole library fills in quickly. The row still waits for its art
+     * ([IngestPolicy.ART_PENDING_FETCHED_AT]): backgrounds, logos and squares come in a second pass, which carries on at
+     * the next start when Lumen closes first. False when the game goes straight to its whole fetch.
+     */
+    private suspend fun showRomMFirst(gameId: String, match: Match, existing: MetadataEntity?, wanted: MediaDownloads): Boolean {
+        if (match.provider != MetadataProviders.ROMM || !wanted.gameArt || existing?.coverUri != null || gameId in shownFirst) return false
+        val info = romm?.let { server -> optional("RomM") { server.byId(match.providerId!!.toInt()) } } ?: return false
+        if (info.coverUrl == null) return false
+        shownFirst += gameId
+        val now = clock()
+        val stamp = now.toString(36) + "-romm"
+        val gameDir = gameDir(gameId)
+        val dir = File(gameDir, stamp)
+        val built = try {
+            buildArt(dir, romMOnly(info).copy(screenshotUrls = info.screenshotUrls.take(1)), local = null, sgdb = null, igdbGap = null)
+        } catch (e: Exception) {
+            dir.deleteRecursively()
+            throw e
+        }
+        if (built.cover == null) {
+            dir.deleteRecursively()
+            return false
+        }
+        evictFor(gameId, built.bytes)
+        val metadata = GameMetadata(
+            gameId = gameId,
+            description = info.summary ?: existing?.description,
+            developer = info.developer ?: existing?.developer,
+            publisher = info.publisher ?: existing?.publisher,
+            releaseDate = info.releaseDate ?: existing?.releaseDate,
+            genres = info.genres,
+            coverUri = built.cover,
+            squareUri = built.square,
+            heroUri = built.hero,
+            heroBlurUri = built.heroBlur,
+            logoUri = built.logo,
+            screenshotUris = built.screenshots,
+            screenshotFullUris = built.screenshotsFull,
+            trailers = existing?.let { MetadataMapping.decodeTrailers(it.trailersJson) }.orEmpty().map { it.copy(posterUri = null) },
+            dominantColor = built.dominantColor,
+            heroBrightness = built.heroBrightness,
+            source = MetadataProviders.ROMM,
+            fetchedAtMillis = IngestPolicy.ART_PENDING_FETCHED_AT,
+        )
+        metadataDao.upsert(MetadataMapping.toEntity(metadata, built.bytes, trailerCheckedAt = existing?.trailerCheckedAt ?: 0L))
+        gameDir.listFiles()?.filter { it.name != stamp }?.forEach { it.deleteRecursively() }
+        return true
     }
 
     /**
@@ -1272,10 +1410,12 @@ class SteamMetadataRepository(
         val info = romm?.let { server -> optional("RomM") { server.byId(match.providerId!!.toInt()) } }
         val name = info?.name ?: match.title ?: title
         val igdbId = info?.igdbId ?: match.igdbId
-        val fromIgdb = igdbId?.let { optional("IGDB game from RomM") { collectIgdb(it, name, sgdb) } }
+        // RomM's cover is there: no other covers are looked up (buildArt still asks SteamGridDB if it can't be downloaded)
+        val covers = info?.coverUrl == null
+        val fromIgdb = igdbId?.let { optional("IGDB game from RomM") { collectIgdb(it, name, sgdb, covers, info?.sgdbId) } }
         if (info == null) return fromIgdb?.copy(source = MetadataProviders.ROMM)
         val fromSgdb = if (fromIgdb == null && info.sgdbId != null && sgdb != null) {
-            optional("SteamGridDB game from RomM") { collectSgdb(info.sgdbId, sgdb) }
+            optional("SteamGridDB game from RomM") { collectSgdb(info.sgdbId, sgdb, covers) }
         } else {
             null
         }
@@ -1299,6 +1439,13 @@ class SteamMetadataRepository(
             steamAppId = fromIgdb?.steamAppId,
         )
     }
+
+    /** [info] as it is, without asking any other provider. */
+    private fun romMOnly(info: RomMGameInfo) = Collected(
+        source = MetadataProviders.ROMM,
+        coverUrls = listOfNotNull(info.coverUrl),
+        screenshotUrls = info.screenshotUrls,
+    )
 
     /** The exactly named IGDB game (Selene's normalisation), trying the name without tags or marks second. */
     private suspend fun searchIgdb(title: String, platforms: Set<String>? = null): Match? {
@@ -1460,8 +1607,8 @@ class SteamMetadataRepository(
         )
     }
 
-    private suspend fun collectSgdb(sgdbGameId: Long, sgdb: SgdbAccess): Collected {
-        val grids = sgdbImages(SteamGridDb.gridsUrl(sgdbGameId, square = false, sgdb.apiBase), sgdb)
+    private suspend fun collectSgdb(sgdbGameId: Long, sgdb: SgdbAccess, covers: Boolean = true): Collected {
+        val grids = if (covers) sgdbImages(SteamGridDb.gridsUrl(sgdbGameId, square = false, sgdb.apiBase), sgdb) else emptyList()
         val squares = sgdbImages(SteamGridDb.gridsUrl(sgdbGameId, square = true, sgdb.apiBase), sgdb)
         val heroes = SteamGridDb.sharpestHeroesFirst(sgdbImages(SteamGridDb.heroesUrl(sgdbGameId, sgdb.apiBase), sgdb))
         val logos = sgdbImages(SteamGridDb.logosUrl(sgdbGameId, sgdb.apiBase), sgdb).filter { it.mime != "image/jpeg" }
@@ -1475,9 +1622,16 @@ class SteamMetadataRepository(
         )
     }
 
-    private suspend fun collectIgdb(igdbId: Long, title: String, sgdb: SgdbAccess?): Collected? {
+    /** [covers] off: only IGDB's own cover (another source has a better one). [knownSgdbId]: no SteamGridDB name search. */
+    private suspend fun collectIgdb(
+        igdbId: Long,
+        title: String,
+        sgdb: SgdbAccess?,
+        covers: Boolean = true,
+        knownSgdbId: Long? = null,
+    ): Collected? {
         val game = igdb.game(igdbId) ?: return null
-        val sgdbGameId = sgdb?.let { optional("SteamGridDB search") { searchSgdb(title, it)?.providerId?.toLong() } }
+        val sgdbGameId = sgdb?.let { knownSgdbId ?: optional("SteamGridDB search") { searchSgdb(title, it)?.providerId?.toLong() } }
         val squares = if (sgdb != null && sgdbGameId != null) sgdbExtras(SteamGridDb.gridsUrl(sgdbGameId, square = true, sgdb.apiBase), sgdb) else emptyList()
         // the background as a console shows it: the game's key art (IGDB's artworks, then SteamGridDB's heroes, made from
         // the official art), a screenshot only when neither has one (user, 2026-12-07: BotW's was a screenshot)
@@ -1491,11 +1645,11 @@ class SteamMetadataRepository(
         // the cover as a console store shows it: the official one, the Steam store's library capsule when IGDB links the
         // game to Steam, then IGDB's; SteamGridDB's community grids only when neither has one, as its most voted are often
         // fan-made console cases and Steam templates (user, 2026-12-07: Forza Horizon 6 got a Nintendo DS case)
-        val steamCovers = game.steamAppId?.let { appId ->
+        val steamCovers = game.steamAppId?.takeIf { covers }?.let { appId ->
             val assets = optional("Steam assets") { fetchTextOrNull(SteamStore.getItemsUrl(appId))?.let(SteamStore::parseAssets) }
             SteamStore.assetCandidates(appId, assets, listOf("library_capsule_2x", "library_capsule"), listOf("library_600x900_2x.jpg", "library_600x900.jpg"))
         }.orEmpty()
-        val englishCovers = if (sgdb != null && sgdbGameId != null) {
+        val englishCovers = if (covers && sgdb != null && sgdbGameId != null) {
             sgdbExtras(SteamGridDb.gridsUrl(sgdbGameId, square = false, sgdb.apiBase), sgdb).filter { it.english }.map { it.url }.take(MAX_CANDIDATES)
         } else {
             emptyList()

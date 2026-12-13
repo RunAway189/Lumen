@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import dev.odinportal.lumen.core.metadata.IngestPhase
 import dev.odinportal.lumen.core.metadata.IngestPolicy
 import dev.odinportal.lumen.core.metadata.IngestState
 import dev.odinportal.lumen.core.settings.MediaConsent
@@ -399,6 +400,8 @@ class MediaDownloadsTest {
         val on = MediaDownloads(consent = MediaConsent.ALLOWED)
         assertEquals("Up to date", mediaDownloadStatus(IngestState.Idle, on))
         assertEquals("Downloading · 1 of 4", mediaDownloadStatus(IngestState.Running(0, 4, "A"), on))
+        assertEquals("Covers · 1 of 4", mediaDownloadStatus(IngestState.Running(0, 4, "A", IngestPhase.COVERS), on))
+        assertEquals("Trailers · 1 of 4", mediaDownloadStatus(IngestState.Running(0, 4, "A", IngestPhase.TRAILERS), on))
         assertEquals("Offline", mediaDownloadStatus(IngestState.Paused(IngestPolicy.PAUSE_OFFLINE), on))
         assertEquals("Up to date", mediaDownloadStatus(IngestState.Paused(IngestPolicy.PAUSE_GAME_RUNNING), on))
         assertEquals("Paused · 4 of 4", mediaDownloadStatus(IngestState.Paused(IngestPolicy.PAUSE_USER, 3, 4), on.copy(paused = true)))

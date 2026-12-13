@@ -27,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import dev.odinportal.lumen.core.library.Emulation
 import dev.odinportal.lumen.core.metadata.CredentialState
+import dev.odinportal.lumen.core.metadata.IngestPhase
 import dev.odinportal.lumen.core.metadata.IngestPolicy
 import dev.odinportal.lumen.core.metadata.IngestState
 import dev.odinportal.lumen.core.settings.MediaDownloads
@@ -347,10 +348,17 @@ internal fun mediaDownloadStatus(state: IngestState, downloads: MediaDownloads):
     return when {
         downloads.paused -> listOfNotNull("Paused", (state as? IngestState.Paused)?.takeIf { it.total > 0 }?.let { mediaCount(it.done, it.total) })
             .joinToString(" · ")
-        state is IngestState.Running -> "Downloading · ${mediaCount(state.done, state.total)}"
+        state is IngestState.Running -> "${state.phase?.label() ?: "Downloading"} · ${mediaCount(state.done, state.total)}"
         state is IngestState.Paused && state.reason == IngestPolicy.PAUSE_OFFLINE -> "Offline"
         else -> "Up to date"
     }
+}
+
+/** A phase's name in Settings, the download card and the notification. */
+internal fun IngestPhase.label(): String = when (this) {
+    IngestPhase.COVERS -> "Covers"
+    IngestPhase.ART -> "Art"
+    IngestPhase.TRAILERS -> "Trailers"
 }
 
 /** How far the background pass is while it runs or is held (0 to 1), for the Status row's bar; null when there is no pass. */
