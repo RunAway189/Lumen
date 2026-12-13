@@ -5,13 +5,29 @@ package dev.odinportal.lumen.core.library
  * ([games], game id to package). Neither is there by default: the first installed emulator plays it. [custom] are the
  * emulator apps the player added to a system (an Eden nightly, a fork) beside the ones Lumen knows. [runners] is a PC
  * game's runner (game id to runner package, [PcRunners]): Play starts its shortcut in that runner without asking.
+ * [systemCores] and [gameCores] are the RetroArch core picked for a system and for a game (libretro's name, `mesen`);
+ * neither is there by default: the system's default core plays it ([Emulation.resolveCore]).
  */
 data class EmulatorChoices(
     val systems: Map<String, String> = emptyMap(),
     val games: Map<String, String> = emptyMap(),
     val custom: List<CustomEmulator> = emptyList(),
     val runners: Map<String, String> = emptyMap(),
+    val systemCores: Map<String, String> = emptyMap(),
+    val gameCores: Map<String, String> = emptyMap(),
 ) {
+    /** [core] null: back to the system's default core. */
+    fun withSystemCore(systemId: String, core: String?): EmulatorChoices =
+        copy(systemCores = if (core == null) systemCores - systemId else systemCores + (systemId to core))
+
+    /** [core] null: back to the system's core. */
+    fun withGameCore(gameId: String, core: String?): EmulatorChoices =
+        copy(gameCores = if (core == null) gameCores - gameId else gameCores + (gameId to core))
+
+    /** [core] the core of every game of [systemId], [gameId]'s own pick dropped so it follows the system. */
+    fun withSystemCoreFromGame(gameId: String, systemId: String, core: String): EmulatorChoices =
+        withSystemCore(systemId, core).withGameCore(gameId, null)
+
     /** [packageName] null: Play asks where again. */
     fun withRunner(gameId: String, packageName: String?): EmulatorChoices =
         copy(runners = if (packageName == null) runners - gameId else runners + (gameId to packageName))

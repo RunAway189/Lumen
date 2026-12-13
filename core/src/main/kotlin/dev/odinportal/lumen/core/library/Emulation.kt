@@ -320,6 +320,77 @@ object Emulation {
 
     /** The emulator package the game was given at discovery (its choice, the system's, or the first installed). */
     const val EXTRA_EMULATOR = "emulator"
+
+    /** The RetroArch core the game was given at discovery ([resolveCore]): only set when it plays in RetroArch. */
+    const val EXTRA_CORE = "core"
+
+    /**
+     * The RetroArch cores each system offers (libretro's names, `<core>_libretro_android.so`), its default first: the
+     * one [systems] starts it with. Lumen can't see which are installed (RetroArch's cores folder is private, even to
+     * Shizuku), so the player picks from these.
+     */
+    private val RETROARCH_CORES: Map<String, List<String>> = mapOf(
+        "nes" to listOf("fceumm", "mesen", "nestopia", "quicknes"),
+        "snes" to listOf("snes9x", "snes9x2010", "bsnes", "mesen-s"),
+        "n64" to listOf("mupen64plus_next_gles3", "mupen64plus_next_gles2", "parallel_n64"),
+        "gb" to listOf("gambatte", "sameboy", "gearboy", "mgba"),
+        "gbc" to listOf("gambatte", "sameboy", "gearboy", "mgba"),
+        "gba" to listOf("mgba", "vba_next", "vbam", "gpsp"),
+        "nds" to listOf("melondsds", "melonds", "desmume", "desmume2015"),
+        "psx" to listOf("swanstation", "mednafen_psx_hw", "mednafen_psx", "pcsx_rearmed"),
+        "megadrive" to listOf("genesis_plus_gx", "genesis_plus_gx_wide", "picodrive"),
+        "mastersystem" to listOf("genesis_plus_gx", "picodrive", "gearsystem", "smsplus"),
+        "gamegear" to listOf("genesis_plus_gx", "picodrive", "gearsystem", "smsplus"),
+        "segacd" to listOf("genesis_plus_gx", "picodrive"),
+        "pcengine" to listOf("mednafen_pce_fast", "mednafen_pce", "mednafen_supergrafx"),
+        "atari2600" to listOf("stella", "stella2014"),
+        "arcade" to listOf("fbneo", "mame2003_plus", "mame2010"),
+        "ngp" to listOf("mednafen_ngp", "race"),
+    )
+
+    /** The cores' names for players. */
+    private val CORE_NAMES: Map<String, String> = mapOf(
+        "fceumm" to "FCEUmm", "mesen" to "Mesen", "nestopia" to "Nestopia", "quicknes" to "QuickNES",
+        "snes9x" to "Snes9x", "snes9x2010" to "Snes9x 2010", "bsnes" to "bsnes", "mesen-s" to "Mesen-S",
+        "mupen64plus_next_gles3" to "Mupen64Plus-Next (GLES3)", "mupen64plus_next_gles2" to "Mupen64Plus-Next (GLES2)",
+        "parallel_n64" to "ParaLLEl N64",
+        "gambatte" to "Gambatte", "sameboy" to "SameBoy", "gearboy" to "Gearboy", "mgba" to "mGBA",
+        "vba_next" to "VBA Next", "vbam" to "VBA-M", "gpsp" to "gpSP",
+        "melondsds" to "melonDS DS", "melonds" to "melonDS", "desmume" to "DeSmuME", "desmume2015" to "DeSmuME 2015",
+        "swanstation" to "SwanStation", "mednafen_psx_hw" to "Beetle PSX HW", "mednafen_psx" to "Beetle PSX",
+        "pcsx_rearmed" to "PCSX ReARMed", "ppsspp" to "PPSSPP",
+        "genesis_plus_gx" to "Genesis Plus GX", "genesis_plus_gx_wide" to "Genesis Plus GX Wide", "picodrive" to "PicoDrive",
+        "gearsystem" to "Gearsystem", "smsplus" to "SMS Plus GX", "flycast" to "Flycast",
+        "mednafen_pce_fast" to "Beetle PCE Fast", "mednafen_pce" to "Beetle PCE", "mednafen_supergrafx" to "Beetle SuperGrafx",
+        "stella" to "Stella", "stella2014" to "Stella 2014",
+        "fbneo" to "FinalBurn Neo", "mame2003_plus" to "MAME 2003-Plus", "mame2010" to "MAME 2010",
+        "mednafen_ngp" to "Beetle NeoPop", "race" to "RACE", "mednafen_wswan" to "Beetle Cygne",
+    )
+
+    /** Whether [packageName] is a RetroArch build. */
+    fun isRetroArch(packageName: String?): Boolean = packageName != null && packageName in RETROARCH_PACKAGES
+
+    /** [system]'s RetroArch cores, its default first: empty when RetroArch doesn't play it. */
+    fun coresOf(system: EmuSystem): List<String> {
+        val default = system.emulators.firstNotNullOfOrNull { (it as? EmulatorLaunch.RetroArch)?.core } ?: return emptyList()
+        return RETROARCH_CORES[system.id] ?: listOf(default)
+    }
+
+    /** A core's name for players (its libretro name when Lumen doesn't know it). */
+    fun coreName(core: String): String = CORE_NAMES[core] ?: core
+
+    /**
+     * The RetroArch core a game plays with: its own choice ([gameChoice]), else its system's ([systemChoice]), else the
+     * system's default. A choice [system] doesn't offer is passed over; null when RetroArch doesn't play [system].
+     */
+    fun resolveCore(system: EmuSystem, gameChoice: String? = null, systemChoice: String? = null): String? {
+        val cores = coresOf(system)
+        return listOfNotNull(gameChoice, systemChoice).firstOrNull { it in cores } ?: cores.firstOrNull()
+    }
+
+    /** [emulator] with the core from the game's launch data, when it's RetroArch and [system] offers that core. */
+    fun withCore(emulator: EmulatorLaunch, system: EmuSystem, core: String?): EmulatorLaunch =
+        if (emulator is EmulatorLaunch.RetroArch && core != null && core in coresOf(system)) emulator.copy(core = core) else emulator
 }
 
 /**
@@ -416,6 +487,9 @@ class EmulationSource(
                     put(Emulation.EXTRA_DOCUMENT_ID, documentId)
                     put(Emulation.EXTRA_DOCUMENT_URI, documentUri)
                     emulator?.let { put(Emulation.EXTRA_EMULATOR, it.packageName) }
+                    if (emulator is EmulatorLaunch.RetroArch) {
+                        Emulation.resolveCore(system, choices.gameCores[id], choices.systemCores[system.id])?.let { put(Emulation.EXTRA_CORE, it) }
+                    }
                 },
                 // no emulator for it yet: Play says which one to install
                 installState = if (emulator != null) InstallState.INSTALLED else InstallState.UNKNOWN,

@@ -64,6 +64,8 @@ class DataStoreUiSettingsRepository(private val context: Context) : UiSettingsRe
             prefs[Keys.EMULATOR_GAMES] = EmulatorChoices.encode(next.games)
             prefs[Keys.EMULATOR_CUSTOM] = EmulatorChoices.encodeCustom(next.custom)
             prefs[Keys.PC_RUNNER_GAMES] = EmulatorChoices.encode(next.runners)
+            prefs[Keys.CORE_SYSTEMS] = EmulatorChoices.encode(next.systemCores)
+            prefs[Keys.CORE_GAMES] = EmulatorChoices.encode(next.gameCores)
         }
     }
 
@@ -249,6 +251,8 @@ class DataStoreUiSettingsRepository(private val context: Context) : UiSettingsRe
         games = EmulatorChoices.decode(this[Keys.EMULATOR_GAMES]),
         custom = EmulatorChoices.decodeCustom(this[Keys.EMULATOR_CUSTOM]),
         runners = EmulatorChoices.decode(this[Keys.PC_RUNNER_GAMES]),
+        systemCores = EmulatorChoices.decode(this[Keys.CORE_SYSTEMS]),
+        gameCores = EmulatorChoices.decode(this[Keys.CORE_GAMES]),
     )
 
     private fun Preferences.toMediaDownloads(): MediaDownloads {
@@ -416,5 +420,7 @@ class DataStoreUiSettingsRepository(private val context: Context) : UiSettingsRe
         val EMULATOR_GAMES = stringSetPreferencesKey("emulator_games")
         val EMULATOR_CUSTOM = stringSetPreferencesKey("emulator_custom")
         val PC_RUNNER_GAMES = stringSetPreferencesKey("pc_runner_games")
+        val CORE_SYSTEMS = stringSetPreferencesKey("core_systems")
+        val CORE_GAMES = stringSetPreferencesKey("core_games")
     }
 }
