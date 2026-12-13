@@ -38,6 +38,44 @@ class RomMTest {
         assertEquals("a.nes", list.single().fileName)
     }
 
+    /** What RomM's scan found comes with the list (fork): its IGDB and SteamGridDB games, text and pictures. */
+    @Test
+    fun aRomCarriesWhatRomMsScanFound() {
+        val (page, _) = RomMApi.parseRoms(
+            """{"items":[{"id":7,"name":"Disney's Aladdin","fs_name":"Aladdin (USA).sfc","platform_id":3,"igdb_id":1150,"sgdb_id":null,
+                "summary":"A street rat.","path_cover_large":"/assets/romm/resources/roms/3/7/cover/big.png?ts=1",
+                "merged_screenshots":["/assets/romm/resources/roms/3/7/screenshots/0.jpg"],
+                "metadatum":{"genres":["Platform"],"developers":["Capcom"],"publishers":["Capcom"],"first_release_date":754444800000}}],"total":1}""",
+        )
+        val rom = page.single()
+        assertEquals(1150L, rom.igdbId)
+        assertNull(rom.sgdbId)
+        assertEquals("A street rat.", rom.summary)
+        assertEquals(listOf("Platform"), rom.genres)
+        assertEquals("Capcom", rom.developer)
+        assertEquals(754444800000L, rom.releaseMillis)
+        assertEquals(listOf("/assets/romm/resources/roms/3/7/screenshots/0.jpg"), rom.screenshotPaths)
+        assertEquals("Nov 28, 1993", dev.odinportal.lumen.core.metadata.RomMMetadata.formatDate(rom.releaseMillis!!))
+        assertEquals(
+            "https://romm.example/assets/romm/resources/x.png",
+            dev.odinportal.lumen.core.metadata.RomMMetadata.absolute("https://romm.example/", "/assets/romm/resources/x.png"),
+        )
+    }
+
+    /** RomM puts the plain date in a cover's address: its space made every ROM's art fail (Aladdin, 2026-12-13). */
+    @Test
+    fun aCoversAddressWithADateIsMadeValid() {
+        val (page, _) = RomMApi.parseRoms(
+            """{"items":[{"id":7,"fs_name":"Aladdin (USA).sfc","platform_id":3,
+                "path_cover_large":"/assets/romm/resources/roms/3/7/cover/big.png?ts=2026-12-13 14:36:00+00:00",
+                "merged_screenshots":["/assets/romm/resources/roms/3/7/screenshots/a b%20c.jpg"]}],"total":1}""",
+        )
+        val rom = page.single()
+        assertEquals("/assets/romm/resources/roms/3/7/cover/big.png?ts=2026-12-13%2014:36:00+00:00", rom.coverPath)
+        assertEquals(listOf("/assets/romm/resources/roms/3/7/screenshots/a%20b%20c.jpg"), rom.screenshotPaths)
+        assertEquals("romm.example", java.net.URI("https://romm.example").resolve(rom.coverPath!!).host)
+    }
+
     @Test
     fun aRomIsANotInstalledEmulatorGameOfItsSystem() {
         val rom = RomMRom(11, "uCity", "uCity.gbc", 131072, 1, false, null)

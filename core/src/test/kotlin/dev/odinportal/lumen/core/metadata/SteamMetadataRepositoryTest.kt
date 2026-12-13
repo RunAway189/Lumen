@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
 import dev.odinportal.lumen.core.db.LumenDatabase
+import dev.odinportal.lumen.core.db.MetadataMatchEntity
 import dev.odinportal.lumen.core.db.MetadataStatus
 import dev.odinportal.lumen.core.library.AndroidLibraryRepository
 import dev.odinportal.lumen.core.library.DiscoveredGame
@@ -107,6 +108,135 @@ class SteamMetadataRepositoryTest {
         assertEquals(metadata.logoUri, entry.artwork.logoUri)
         assertFalse("known appids skip the title search", http.requested.any { "storesearch" in it })
         assertFalse("Steam had everything", http.requested.any { "/api/igdb/" in it || "youtube.com" in it })
+    }
+
+    /**
+     * A ROM the RomM server identified ("Aladdin (USA).sfc" is Disney's Aladdin to RomM's scan, which Lumen's exact-name
+     * search misses): RomM's IGDB game is used without a name search, and RomM's own cover, fetched through the server.
+     */
+    @Test
+    fun aRomOnTheRomMServerTakesRomMsGameAndCover() = runBlocking {
+        serveGenshinOnIgdbAndYouTube()
+        val cover = "https://romm.test/assets/romm/resources/roms/1/7/cover/big.png?ts=1"
+        val romm = FakeRomM(
+            games = mapOf("snes|Aladdin (USA).sfc" to RomMGameInfo(romId = 7, name = "Disney's Aladdin", igdbId = 119277, coverUrl = cover)),
+            pictures = mapOf(cover to jpeg(600, 900)),
+        )
+        source.games = listOf(aladdinRom())
+        val (_, repo) = start(romm = romm)
+
+        val metadata = awaitMetadata(repo, "rom:snes:aladdin")
+
+        assertEquals("romm", metadata.source)
+        assertTrue("IGDB's text through RomM's match", metadata.description!!.startsWith("Genshin Impact"))
+        assertTrue("RomM's cover", cover in romm.fetched)
+        assertFalse("the server's picture never goes through Lumen's network", http.requested.any { "romm.test" in it })
+        assertFalse("no name search", http.requested.any { it.endsWith("/api/igdb/search") })
+        assertEquals(Size(600, 900), size(metadata.coverUri))
+    }
+
+    /** A ROM RomM knows but IGDB doesn't: RomM's own text, cover and screenshots. */
+    @Test
+    fun aRomRomMFoundWithoutIgdbKeepsRomMsOwnText() = runBlocking {
+        val cover = "https://romm.test/assets/romm/resources/roms/1/8/cover/big.png"
+        val shot = "https://romm.test/assets/romm/resources/roms/1/8/screenshots/0.jpg"
+        val romm = FakeRomM(
+            games = mapOf(
+                "snes|Aladdin (USA).sfc" to RomMGameInfo(
+                    romId = 8,
+                    name = "Disney's Aladdin",
+                    summary = "A street rat and a magic lamp.",
+                    genres = listOf("Platform"),
+                    developer = "Capcom",
+                    releaseDate = "Nov 21, 1993",
+                    coverUrl = cover,
+                    screenshotUrls = listOf(shot),
+                ),
+            ),
+            pictures = mapOf(cover to jpeg(600, 900), shot to jpeg(1280, 720)),
+        )
+        source.games = listOf(aladdinRom())
+        val (_, repo) = start(romm = romm)
+
+        val metadata = awaitMetadata(repo, "rom:snes:aladdin")
+
+        assertEquals("romm", metadata.source)
+        assertEquals("A street rat and a magic lamp.", metadata.description)
+        assertEquals("Capcom", metadata.developer)
+        assertEquals(listOf("Platform"), metadata.genres)
+        assertEquals("Nov 21, 1993", metadata.releaseDate)
+        assertEquals(Size(600, 900), size(metadata.coverUri))
+        assertTrue(shot in romm.fetched)
+        assertFalse(http.requested.any { "/api/igdb/" in it })
+    }
+
+    /** A cover the server fails to give costs the ROM only that cover. */
+    @Test
+    fun aRomMCoverThatFailsKeepsTheTextAndTheOtherArt() = runBlocking {
+        serveGenshinOnIgdbAndYouTube()
+        val cover = "https://romm.test/assets/romm/resources/roms/1/7/cover/big.png"
+        val romm = FakeRomM(
+            games = mapOf("snes|Aladdin (USA).sfc" to RomMGameInfo(romId = 7, name = "Disney's Aladdin", igdbId = 119277, coverUrl = cover)),
+            failing = setOf(cover),
+        )
+        source.games = listOf(aladdinRom())
+        val (_, repo) = start(romm = romm)
+
+        val metadata = awaitMetadata(repo, "rom:snes:aladdin")
+
+        assertTrue(cover in romm.fetched)
+        assertEquals("romm", metadata.source)
+        assertTrue(metadata.description!!.startsWith("Genshin Impact"))
+        assertEquals("IGDB's cover instead", Size(600, 900), size(metadata.coverUri))
+    }
+
+    /** A ROM matched through RomM whose details are still the old search's (the fetch failed) is fetched again at the next start. */
+    @Test
+    fun aRomMatchedThroughRomMWithOldDetailsIsFetchedAgain() = runBlocking {
+        val id = "rom:snes:aladdin"
+        artRoot.resolve(".romm-match").writeText("https://romm.test")
+        db.metadataDao().upsertMatch(MetadataMatchEntity(id, "romm", "8", "Disney's Aladdin", manual = false, updatedAt = now))
+        db.metadataDao().upsert(MetadataMapping.statusRow(id, MetadataStatus.OK, 0, now).copy(description = "Old text", source = "igdb"))
+        val romm = FakeRomM(
+            games = mapOf("snes|Aladdin (USA).sfc" to RomMGameInfo(romId = 8, name = "Disney's Aladdin", summary = "A street rat.")),
+        )
+        source.games = listOf(aladdinRom())
+        val (_, repo) = start(romm = romm)
+
+        val metadata = withTimeout(30_000) { repo.all.first { it[id]?.source == "romm" } }.getValue(id)
+
+        assertEquals("A street rat.", metadata.description)
+    }
+
+    /** A game matched by hand keeps its match whatever RomM says. */
+    @Test
+    fun aRomMatchedByHandIsNotAskedAboutAgain() = runBlocking {
+        val id = "rom:snes:aladdin"
+        db.metadataDao().upsertMatch(MetadataMatchEntity(id, "igdb", "1", "My pick", manual = true, updatedAt = 1))
+        db.metadataDao().upsert(MetadataMapping.statusRow(id, MetadataStatus.OK, 0, now).copy(description = "My text", source = "igdb"))
+        val romm = FakeRomM(
+            games = mapOf("snes|Aladdin (USA).sfc" to RomMGameInfo(romId = 8, name = "Disney's Aladdin", summary = "A street rat.")),
+        )
+        source.games = listOf(aladdinRom())
+        start(romm = romm)
+
+        val marker = artRoot.resolve(".romm-match")
+        withTimeout(30_000) { while (!marker.isFile) delay(50) }
+        delay(500)
+        assertEquals("My pick", db.metadataDao().match(id)!!.matchedTitle)
+        assertEquals("My text", db.metadataDao().get(id)!!.description)
+    }
+
+    /** A ROM the server doesn't have: Lumen's own exact-name search, as before. */
+    @Test
+    fun aRomTheRomMServerDoesntHaveIsSearchedByName() = runBlocking {
+        http.routes += Route({ it.endsWith("/api/igdb/search") }) { """{"data":[]}""".toByteArray() }
+        val romm = FakeRomM(games = emptyMap())
+        source.games = listOf(aladdinRom())
+        val (_, repo) = start(romm = romm)
+
+        withTimeout(30_000) { while (!http.requested.any { it.endsWith("/api/igdb/search") }) delay(50) }
+        assertTrue(romm.fetched.isEmpty())
     }
 
     @Test
@@ -1241,6 +1371,7 @@ class SteamMetadataRepositoryTest {
         artServer: String? = null,
         artServerDefault: String? = null,
         gameInfoServer: String? = "https://game-info.lumen.test",
+        romm: RomMMetadata? = null,
     ): Pair<AndroidLibraryRepository, SteamMetadataRepository> {
         val library = AndroidLibraryRepository(context, db, scope, sources = listOf(source), clock = { 5_000L })
         val stored = mutableMapOf<String, Sealed>()
@@ -1273,6 +1404,7 @@ class SteamMetadataRepositoryTest {
             storageCapBytes = cap,
             clock = { now },
             ingestDispatcher = Dispatchers.IO.limitedParallelism(1),
+            romm = romm,
         )
         library.refresh()
         return library to repo
@@ -1379,6 +1511,36 @@ class SteamMetadataRepositoryTest {
         componentClass = null,
         source = GameSource.GAMENATIVE,
         launchExtras = mapOf("app_id" to "2062430", "game_source" to "STEAM"),
+    )
+
+    /** A RomM server that knows [games] by "system|file" and answers its pictures from [pictures]. */
+    private class FakeRomM(
+        val games: Map<String, RomMGameInfo>,
+        val pictures: Map<String, ByteArray> = emptyMap(),
+        val failing: Set<String> = emptySet(),
+    ) : RomMMetadata {
+        val fetched: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        override suspend fun address() = "https://romm.test"
+        override suspend fun find(systemId: String, fileName: String) = games["$systemId|$fileName"]
+        override suspend fun byId(romId: Int) = games.values.firstOrNull { it.romId == romId }
+        override fun owns(url: String) = url.startsWith("https://romm.test/assets/romm/resources/")
+        override suspend fun fetch(url: String, maxBytes: Int): ByteArray {
+            fetched += url
+            if (url in failing) throw java.io.IOException("The server answered 500.")
+            return pictures[url] ?: throw HttpNotFoundException(url, 404)
+        }
+    }
+
+    private fun aladdinRom() = DiscoveredGame(
+        id = "rom:snes:aladdin",
+        title = "Aladdin",
+        packageName = "",
+        componentClass = null,
+        source = GameSource.EMULATION,
+        launchExtras = mapOf(
+            dev.odinportal.lumen.core.library.Emulation.EXTRA_SYSTEM to "snes",
+            dev.odinportal.lumen.core.library.Emulation.EXTRA_DOCUMENT_ID to "primary:Roms/snes/Aladdin (USA).sfc",
+        ),
     )
 
     private fun gameNativeSteam() = DiscoveredGame(

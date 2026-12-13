@@ -7,6 +7,8 @@ import dev.odinportal.lumen.core.diagnostics.LumenLog
 import dev.odinportal.lumen.core.library.DiscoveredGame
 import dev.odinportal.lumen.core.library.Emulation
 import dev.odinportal.lumen.core.library.SafLocation
+import dev.odinportal.lumen.core.metadata.RomMGameInfo
+import dev.odinportal.lumen.core.metadata.RomMMetadata
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,12 +40,19 @@ class RomMLibrary(
     private val context: Context,
     private val store: RomMStore,
     private val clientFor: (RomMConfig) -> RomMClient = ::RomMClient,
-) {
+    private val clock: () -> Long = System::currentTimeMillis,
+) : RomMMetadata {
     private val mutable = MutableStateFlow(RomMState())
     val state: StateFlow<RomMState> = mutable.asStateFlow()
     private val lock = Mutex()
     private var config: RomMConfig? = null
     private var loaded = false
+
+    /** Every ROM of the server on a platform Lumen plays, by "system|file name" (lower case) and by id: for metadata. */
+    private class Index(val address: String, val byFile: Map<String, RomMRom>, val byId: Map<Int, RomMRom>, val builtAt: Long)
+
+    @Volatile private var index: Index? = null
+    private val indexLock = Mutex()
 
     private suspend fun current(): RomMConfig? = lock.withLock {
         if (!loaded) {
@@ -80,6 +89,7 @@ class RomMLibrary(
             config = null
             loaded = true
         }
+        index = null
         mutable.update { RomMState(loaded = true) }
     }
 
@@ -92,11 +102,10 @@ class RomMLibrary(
         val cfg = current() ?: return@withContext emptyList()
         val key = serverKey(cfg.address)
         try {
-            val client = clientFor(cfg)
-            val games = client.platforms().flatMap { platform ->
-                val system = RomMApi.systemFor(platform) ?: return@flatMap emptyList()
-                if (platform.romCount == 0) return@flatMap emptyList()
-                client.roms(platform.id)
+            val all = serverRoms(cfg)
+            index = indexOf(cfg.address, all)
+            val games = all.flatMap { (system, roms) ->
+                roms
                     .filter { it.fileName.lowercase() !in localFiles[system.id].orEmpty() }
                     // a game of several files comes as RomM's zip, which only some emulators open: those that list zip
                     .filter { !it.multipleFiles || "zip" in system.extensions }
@@ -110,6 +119,93 @@ class RomMLibrary(
             emptyList()
         }
     }
+
+    /** The server's ROMs on each platform Lumen plays (a platform without ROMs isn't asked for them). */
+    private fun serverRoms(cfg: RomMConfig): List<Pair<dev.odinportal.lumen.core.library.EmuSystem, List<RomMRom>>> {
+        val client = clientFor(cfg)
+        return client.platforms().mapNotNull { platform ->
+            val system = RomMApi.systemFor(platform) ?: return@mapNotNull null
+            if (platform.romCount == 0) return@mapNotNull null
+            system to client.roms(platform.id)
+        }
+    }
+
+    private fun indexOf(address: String, all: List<Pair<dev.odinportal.lumen.core.library.EmuSystem, List<RomMRom>>>): Index {
+        val byFile = HashMap<String, RomMRom>()
+        val byId = HashMap<Int, RomMRom>()
+        all.forEach { (system, roms) ->
+            roms.forEach { rom ->
+                byFile.putIfAbsent(fileKey(system.id, rom.fileName), rom)
+                byId[rom.id] = rom
+            }
+        }
+        return Index(address, byFile, byId, clock())
+    }
+
+    /** The index, built again when it's older than [INDEX_TTL_MILLIS] or for another server; null without one. */
+    private suspend fun freshIndex(): Index? {
+        val cfg = current() ?: return null
+        index?.takeIf { it.address == cfg.address && clock() - it.builtAt < INDEX_TTL_MILLIS }?.let { return it }
+        return indexLock.withLock {
+            index?.takeIf { it.address == cfg.address && clock() - it.builtAt < INDEX_TTL_MILLIS }
+                ?: withContext(Dispatchers.IO) {
+                    try {
+                        indexOf(cfg.address, serverRoms(cfg)).also { index = it }
+                    } catch (e: IOException) {
+                        // unreachable (away from home): no RomM metadata for now, so no picture points at a server that
+                        // doesn't answer (a game already matched keeps its art, and IGDB's game RomM named still works)
+                        LumenLog.w(TAG, "RomM unreachable for metadata", e.message)
+                        null
+                    }
+                }
+        }
+    }
+
+    private fun fileKey(systemId: String, fileName: String): String = "$systemId|${fileName.lowercase()}"
+
+    override suspend fun find(systemId: String, fileName: String): RomMGameInfo? {
+        val idx = freshIndex() ?: return null
+        return idx.byFile[fileKey(systemId, fileName)]?.let { info(idx.address, it) }
+    }
+
+    override suspend fun byId(romId: Int): RomMGameInfo? {
+        val idx = freshIndex() ?: return null
+        return idx.byId[romId]?.let { info(idx.address, it) }
+    }
+
+    override suspend fun address(): String? = current()?.address
+
+    override fun owns(url: String): Boolean {
+        val address = index?.address ?: config?.address ?: return false
+        return url.startsWith(address.trimEnd('/') + "/assets/romm/resources/")
+    }
+
+    override suspend fun fetch(url: String, maxBytes: Int): ByteArray = withContext(Dispatchers.IO) {
+        val cfg = current() ?: throw IOException("RomM isn't set up any more.")
+        val prefix = cfg.address.trimEnd('/')
+        if (!url.startsWith("$prefix/assets/romm/resources/")) throw IOException("Not a picture of this RomM server.")
+        try {
+            clientFor(cfg).resource(url.removePrefix(prefix), maxBytes)
+        } catch (e: RomMException) {
+            throw IOException(e.message)
+        } catch (e: IllegalArgumentException) {
+            throw IOException("The picture's address isn't valid.", e)
+        }
+    }
+
+    private fun info(address: String, rom: RomMRom) = RomMGameInfo(
+        romId = rom.id,
+        name = rom.name,
+        igdbId = rom.igdbId,
+        sgdbId = rom.sgdbId,
+        summary = rom.summary,
+        genres = rom.genres,
+        developer = rom.developer,
+        publisher = rom.publisher,
+        releaseDate = rom.releaseMillis?.let(RomMMetadata::formatDate),
+        coverUrl = rom.coverPath?.let { RomMMetadata.absolute(address, it) },
+        screenshotUrls = rom.screenshotPaths.map { RomMMetadata.absolute(address, it) },
+    )
 
     /**
      * Downloads [title] (RomM [romId], file [fileName], [systemId]) into the ROMs folder [romsTree]: into its folder for
@@ -199,5 +295,7 @@ class RomMLibrary(
 
     private companion object {
         const val TAG = "LumenRomM"
+        /** How long the server's game list serves metadata before it is read again (a library scan asks for every ROM). */
+        const val INDEX_TTL_MILLIS = 10 * 60 * 1000L
     }
 }
