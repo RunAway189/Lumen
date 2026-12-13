@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
 import dev.odinportal.lumen.core.db.LumenDatabase
+import dev.odinportal.lumen.core.db.MetadataMatchEntity
 import dev.odinportal.lumen.core.db.MetadataStatus
 import dev.odinportal.lumen.core.library.AndroidLibraryRepository
 import dev.odinportal.lumen.core.library.DiscoveredGame
@@ -167,6 +168,63 @@ class SteamMetadataRepositoryTest {
         assertEquals(Size(600, 900), size(metadata.coverUri))
         assertTrue(shot in romm.fetched)
         assertFalse(http.requested.any { "/api/igdb/" in it })
+    }
+
+    /** A cover the server fails to give costs the ROM only that cover. */
+    @Test
+    fun aRomMCoverThatFailsKeepsTheTextAndTheOtherArt() = runBlocking {
+        serveGenshinOnIgdbAndYouTube()
+        val cover = "https://romm.test/assets/romm/resources/roms/1/7/cover/big.png"
+        val romm = FakeRomM(
+            games = mapOf("snes|Aladdin (USA).sfc" to RomMGameInfo(romId = 7, name = "Disney's Aladdin", igdbId = 119277, coverUrl = cover)),
+            failing = setOf(cover),
+        )
+        source.games = listOf(aladdinRom())
+        val (_, repo) = start(romm = romm)
+
+        val metadata = awaitMetadata(repo, "rom:snes:aladdin")
+
+        assertTrue(cover in romm.fetched)
+        assertEquals("romm", metadata.source)
+        assertTrue(metadata.description!!.startsWith("Genshin Impact"))
+        assertEquals("IGDB's cover instead", Size(600, 900), size(metadata.coverUri))
+    }
+
+    /** A ROM matched through RomM whose details are still the old search's (the fetch failed) is fetched again at the next start. */
+    @Test
+    fun aRomMatchedThroughRomMWithOldDetailsIsFetchedAgain() = runBlocking {
+        val id = "rom:snes:aladdin"
+        artRoot.resolve(".romm-match").writeText("https://romm.test")
+        db.metadataDao().upsertMatch(MetadataMatchEntity(id, "romm", "8", "Disney's Aladdin", manual = false, updatedAt = now))
+        db.metadataDao().upsert(MetadataMapping.statusRow(id, MetadataStatus.OK, 0, now).copy(description = "Old text", source = "igdb"))
+        val romm = FakeRomM(
+            games = mapOf("snes|Aladdin (USA).sfc" to RomMGameInfo(romId = 8, name = "Disney's Aladdin", summary = "A street rat.")),
+        )
+        source.games = listOf(aladdinRom())
+        val (_, repo) = start(romm = romm)
+
+        val metadata = withTimeout(30_000) { repo.all.first { it[id]?.source == "romm" } }.getValue(id)
+
+        assertEquals("A street rat.", metadata.description)
+    }
+
+    /** A game matched by hand keeps its match whatever RomM says. */
+    @Test
+    fun aRomMatchedByHandIsNotAskedAboutAgain() = runBlocking {
+        val id = "rom:snes:aladdin"
+        db.metadataDao().upsertMatch(MetadataMatchEntity(id, "igdb", "1", "My pick", manual = true, updatedAt = 1))
+        db.metadataDao().upsert(MetadataMapping.statusRow(id, MetadataStatus.OK, 0, now).copy(description = "My text", source = "igdb"))
+        val romm = FakeRomM(
+            games = mapOf("snes|Aladdin (USA).sfc" to RomMGameInfo(romId = 8, name = "Disney's Aladdin", summary = "A street rat.")),
+        )
+        source.games = listOf(aladdinRom())
+        start(romm = romm)
+
+        val marker = artRoot.resolve(".romm-match")
+        withTimeout(30_000) { while (!marker.isFile) delay(50) }
+        delay(500)
+        assertEquals("My pick", db.metadataDao().match(id)!!.matchedTitle)
+        assertEquals("My text", db.metadataDao().get(id)!!.description)
     }
 
     /** A ROM the server doesn't have: Lumen's own exact-name search, as before. */
@@ -1459,6 +1517,7 @@ class SteamMetadataRepositoryTest {
     private class FakeRomM(
         val games: Map<String, RomMGameInfo>,
         val pictures: Map<String, ByteArray> = emptyMap(),
+        val failing: Set<String> = emptySet(),
     ) : RomMMetadata {
         val fetched: MutableList<String> = Collections.synchronizedList(mutableListOf())
         override suspend fun address() = "https://romm.test"
@@ -1467,6 +1526,7 @@ class SteamMetadataRepositoryTest {
         override fun owns(url: String) = url.startsWith("https://romm.test/assets/romm/resources/")
         override suspend fun fetch(url: String, maxBytes: Int): ByteArray {
             fetched += url
+            if (url in failing) throw java.io.IOException("The server answered 500.")
             return pictures[url] ?: throw HttpNotFoundException(url, 404)
         }
     }

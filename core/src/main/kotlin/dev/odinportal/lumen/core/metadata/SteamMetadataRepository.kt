@@ -276,7 +276,8 @@ class SteamMetadataRepository(
 
     /**
      * Asks the RomM server about the ROMs again (after it is set up, or once per server): every ROM not matched by hand
-     * and not already matched through RomM is fetched again, so RomM's identification replaces Lumen's name search.
+     * and without RomM's details yet is fetched again, so RomM's identification replaces Lumen's name search. The queue
+     * ends with the app, so each start carries on with the ROMs not asked about since the pass began.
      */
     fun rematchRomsNow() {
         scope.launch(ingestDispatcher) {
@@ -290,13 +291,23 @@ class SteamMetadataRepository(
         val address = server.address() ?: return
         val wanted = wanted() ?: return
         val marker = File(artRoot, ROMM_MATCH_FILE)
-        if (!always && marker.takeIf { it.isFile }?.readText()?.trim() == address) return
+        // the server's address, then when the pass began
+        val begun = marker.takeIf { it.isFile }?.readLines()?.takeIf { it.firstOrNull() == address }?.getOrNull(1)?.toLongOrNull()
+        val since = begun?.takeIf { !always } ?: clock()
+        val sources = metadataDao.getAll().associate { it.gameId to it.source }
         val roms = library.games.value
             .filter { it.source == GameSource.EMULATION && wanted.covers(it) }
             .map { it.id }
-            .filter { id -> metadataDao.match(id)?.let { !it.manual && it.provider != MetadataProviders.ROMM } ?: true }
+            .filter { id ->
+                val match = metadataDao.match(id) ?: return@filter true
+                when {
+                    match.manual -> false
+                    match.provider == MetadataProviders.ROMM -> sources[id] != MetadataProviders.ROMM
+                    else -> match.updatedAt < since
+                }
+            }
         artRoot.mkdirs()
-        marker.writeText(address)
+        marker.writeText("$address\n$since")
         enqueueFront(roms, force = true)
     }
 
@@ -928,6 +939,7 @@ class SteamMetadataRepository(
                         wentOffline = true
                     } else {
                         failure.value = "${title ?: gameId}: ${e.message ?: e.javaClass.simpleName}"
+                        LumenLog.w(TAG, "Game details failed", title ?: gameId, e)
                         recordError(gameId)
                     }
                 }
@@ -1784,6 +1796,11 @@ class SteamMetadataRepository(
             val bytes = try {
                 fetch(url, maxBytes = MetadataHttp.MAX_IMAGE_BYTES)
             } catch (_: HttpNotFoundException) {
+                continue
+            } catch (e: IOException) {
+                // a picture the RomM server doesn't give never costs the game its text and other art
+                if (romm?.owns(url) != true || isOffline(e)) throw e
+                LumenLog.w(TAG, "RomM picture failed", e.message)
                 continue
             }
             val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }

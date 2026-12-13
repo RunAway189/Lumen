@@ -95,7 +95,7 @@ object RomMApi {
                 sizeBytes = o.optLong("fs_size_bytes", 0),
                 platformId = o.optInt("platform_id", -1),
                 multipleFiles = o.optBoolean("has_multiple_files", o.optBoolean("multi", false)),
-                coverPath = o.optString("path_cover_large").takeIf { it.isNotBlank() && it != "null" },
+                coverPath = o.optString("path_cover_large").takeIf { it.isNotBlank() && it != "null" }?.let(::encoded),
                 igdbId = o.optLong("igdb_id", 0).takeIf { it > 0 },
                 sgdbId = o.optLong("sgdb_id", 0).takeIf { it > 0 },
                 summary = o.optString("summary").takeIf { it.isNotBlank() && it != "null" },
@@ -103,11 +103,22 @@ object RomMApi {
                 developer = o.optJSONObject("metadatum")?.optJSONArray("developers").strings().firstOrNull(),
                 publisher = o.optJSONObject("metadatum")?.optJSONArray("publishers").strings().firstOrNull(),
                 releaseMillis = o.optJSONObject("metadatum")?.optLong("first_release_date", 0)?.takeIf { it > 0 },
-                screenshotPaths = o.optJSONArray("merged_screenshots").strings(),
+                screenshotPaths = o.optJSONArray("merged_screenshots").strings().map(::encoded),
             )
         } to total
     } catch (e: JSONException) {
         throw RomMException("The server's game list couldn't be read.")
+    }
+
+    /**
+     * [path] as a valid address: RomM ends a cover's with the plain date it was updated (`?ts=2026-12-13 14:36:00+00:00`),
+     * whose space no URL may hold. What is already encoded stays as it is.
+     */
+    internal fun encoded(path: String): String = buildString {
+        for (byte in path.toByteArray(Charsets.UTF_8)) {
+            val c = (byte.toInt() and 0xFF).toChar()
+            if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "-._~:/?@!$&'()*+,;=%") append(c) else append("%%%02X".format(byte.toInt() and 0xFF))
+        }
     }
 
     private fun JSONArray?.strings(): List<String> =

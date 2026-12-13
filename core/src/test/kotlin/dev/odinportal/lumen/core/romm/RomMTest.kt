@@ -62,6 +62,20 @@ class RomMTest {
         )
     }
 
+    /** RomM puts the plain date in a cover's address: its space made every ROM's art fail (Aladdin, 2026-12-13). */
+    @Test
+    fun aCoversAddressWithADateIsMadeValid() {
+        val (page, _) = RomMApi.parseRoms(
+            """{"items":[{"id":7,"fs_name":"Aladdin (USA).sfc","platform_id":3,
+                "path_cover_large":"/assets/romm/resources/roms/3/7/cover/big.png?ts=2026-12-13 14:36:00+00:00",
+                "merged_screenshots":["/assets/romm/resources/roms/3/7/screenshots/a b%20c.jpg"]}],"total":1}""",
+        )
+        val rom = page.single()
+        assertEquals("/assets/romm/resources/roms/3/7/cover/big.png?ts=2026-12-13%2014:36:00+00:00", rom.coverPath)
+        assertEquals(listOf("/assets/romm/resources/roms/3/7/screenshots/a%20b%20c.jpg"), rom.screenshotPaths)
+        assertEquals("romm.example", java.net.URI("https://romm.example").resolve(rom.coverPath!!).host)
+    }
+
     @Test
     fun aRomIsANotInstalledEmulatorGameOfItsSystem() {
         val rom = RomMRom(11, "uCity", "uCity.gbc", 131072, 1, false, null)

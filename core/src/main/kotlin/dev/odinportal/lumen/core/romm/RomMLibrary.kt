@@ -188,6 +188,8 @@ class RomMLibrary(
             clientFor(cfg).resource(url.removePrefix(prefix), maxBytes)
         } catch (e: RomMException) {
             throw IOException(e.message)
+        } catch (e: IllegalArgumentException) {
+            throw IOException("The picture's address isn't valid.", e)
         }
     }
 
