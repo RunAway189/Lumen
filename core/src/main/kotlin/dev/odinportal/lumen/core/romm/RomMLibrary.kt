@@ -161,6 +161,8 @@ class RomMLibrary(
         }
     }
 
+    private fun fileKey(systemId: String, fileName: String): String = "$systemId|${fileName.lowercase()}"
+
     override suspend fun find(systemId: String, fileName: String): RomMGameInfo? {
         val idx = freshIndex() ?: return null
         return idx.byFile[fileKey(systemId, fileName)]?.let { info(idx.address, it) }
