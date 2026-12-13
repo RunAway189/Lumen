@@ -41,6 +41,17 @@ data class RomMRom(
     val platformId: Int,
     val multipleFiles: Boolean,
     val coverPath: String?,
+    /** What RomM's scan matched the ROM to: its IGDB and SteamGridDB games (null: none). */
+    val igdbId: Long? = null,
+    val sgdbId: Long? = null,
+    val summary: String? = null,
+    val genres: List<String> = emptyList(),
+    val developer: String? = null,
+    val publisher: String? = null,
+    /** The first release, epoch milliseconds (RomM's `first_release_date`). */
+    val releaseMillis: Long? = null,
+    /** Server paths (`/assets/romm/resources/...`) of the screenshots its scan downloaded. */
+    val screenshotPaths: List<String> = emptyList(),
 )
 
 /** Why the server couldn't be used, for the player. */
@@ -85,11 +96,22 @@ object RomMApi {
                 platformId = o.optInt("platform_id", -1),
                 multipleFiles = o.optBoolean("has_multiple_files", o.optBoolean("multi", false)),
                 coverPath = o.optString("path_cover_large").takeIf { it.isNotBlank() && it != "null" },
+                igdbId = o.optLong("igdb_id", 0).takeIf { it > 0 },
+                sgdbId = o.optLong("sgdb_id", 0).takeIf { it > 0 },
+                summary = o.optString("summary").takeIf { it.isNotBlank() && it != "null" },
+                genres = o.optJSONObject("metadatum")?.optJSONArray("genres").strings(),
+                developer = o.optJSONObject("metadatum")?.optJSONArray("developers").strings().firstOrNull(),
+                publisher = o.optJSONObject("metadatum")?.optJSONArray("publishers").strings().firstOrNull(),
+                releaseMillis = o.optJSONObject("metadatum")?.optLong("first_release_date", 0)?.takeIf { it > 0 },
+                screenshotPaths = o.optJSONArray("merged_screenshots").strings(),
             )
         } to total
     } catch (e: JSONException) {
         throw RomMException("The server's game list couldn't be read.")
     }
+
+    private fun JSONArray?.strings(): List<String> =
+        if (this == null) emptyList() else (0 until length()).mapNotNull { optString(it).takeIf { s -> s.isNotBlank() && s != "null" } }
 
     /** Lumen's system for a RomM platform: by its slug, its folder name, or its IGDB slug; null for one Lumen can't play. */
     fun systemFor(platform: RomMPlatform): EmuSystem? =
@@ -160,6 +182,15 @@ class RomMClient(private val config: RomMConfig) {
             check(status, path)
             sink(body, length)
         }
+    }
+
+    /** A picture the server keeps ([path]: `/assets/romm/resources/...`), with the same sign-in as the API; at most [maxBytes]. */
+    fun resource(path: String, maxBytes: Int): ByteArray = request(path) { status, length, body ->
+        check(status, path)
+        if (length > maxBytes) throw RomMException("The picture is too large.")
+        val bytes = readAll(body)
+        if (bytes.size > maxBytes) throw RomMException("The picture is too large.")
+        bytes
     }
 
     private fun getText(path: String): String = request(path) { status, _, body ->

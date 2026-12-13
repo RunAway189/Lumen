@@ -58,6 +58,8 @@ object MetadataProviders {
     const val STEAM = "steam"
     const val STEAMGRIDDB = "steamgriddb"
     const val IGDB = "igdb"
+    /** The player's RomM server, which identified the ROM with its own scan (fork: RunAway189/Lumen). */
+    const val ROMM = "romm"
     const val LOCAL = "local"
     const val NONE = "none"
 }
@@ -98,6 +100,8 @@ class SteamMetadataRepository(
     private val clock: () -> Long = System::currentTimeMillis,
     private val ingestDispatcher: CoroutineDispatcher = lowPriorityDispatcher(),
     private val autoIngest: Boolean = true,
+    /** The player's RomM server: a ROM's game as RomM's scan found it, ahead of Lumen's own name search; null for none. */
+    private val romm: RomMMetadata? = null,
     igdbProvider: (MetadataHttp) -> IgdbProvider = { GameInfoRelay(it, ArtServer.normalize(gameInfoServer), clock = clock) },
     trailerSearchProvider: (MetadataHttp) -> TrailerSearch = { YouTubeTrailerSearch(it) },
 ) : MetadataRepository {
@@ -203,6 +207,14 @@ class SteamMetadataRepository(
             runCatching { refreshArtForNewRules() }.onFailure { if (it is CancellationException) throw it else LumenLog.w(TAG, "Art rules refresh failed", it.message) }
             for (signal in wake) if (!offline) drain()
         }
+        if (romm != null && autoIngest) {
+            scope.launch(ingestDispatcher) {
+                library.games.first { it.isNotEmpty() }
+                mediaDownloads.first { it?.allowed == true }
+                runCatching { rematchRoms(always = false) }
+                    .onFailure { if (it is CancellationException) throw it else LumenLog.w(TAG, "RomM rematch failed", it.message) }
+            }
+        }
         if (autoIngest) {
             scope.launch {
                 val kinds = mediaDownloads.map { it?.takeIf(MediaDownloads::allowed)?.let { d -> Triple(d.gameArt, d.trailers, d.installedOnly) } }.distinctUntilChanged()
@@ -260,6 +272,32 @@ class SteamMetadataRepository(
                 force = false,
             )
         }
+    }
+
+    /**
+     * Asks the RomM server about the ROMs again (after it is set up, or once per server): every ROM not matched by hand
+     * and not already matched through RomM is fetched again, so RomM's identification replaces Lumen's name search.
+     */
+    fun rematchRomsNow() {
+        scope.launch(ingestDispatcher) {
+            runCatching { rematchRoms(always = true) }
+                .onFailure { if (it is CancellationException) throw it else LumenLog.w(TAG, "RomM rematch failed", it.message) }
+        }
+    }
+
+    private suspend fun rematchRoms(always: Boolean) {
+        val server = romm ?: return
+        val address = server.address() ?: return
+        val wanted = wanted() ?: return
+        val marker = File(artRoot, ROMM_MATCH_FILE)
+        if (!always && marker.takeIf { it.isFile }?.readText()?.trim() == address) return
+        val roms = library.games.value
+            .filter { it.source == GameSource.EMULATION && wanted.covers(it) }
+            .map { it.id }
+            .filter { id -> metadataDao.match(id)?.let { !it.manual && it.provider != MetadataProviders.ROMM } ?: true }
+        artRoot.mkdirs()
+        marker.writeText(address)
+        enqueueFront(roms, force = true)
     }
 
     /** With "Installed games only", a game that isn't installed gets no downloads (only a forced refresh fetches it). */
@@ -1164,7 +1202,10 @@ class SteamMetadataRepository(
         val romPlatforms = dev.odinportal.lumen.core.library.Emulation.igdbPlatformsFor(game.source, game.launchExtras)
         val match = when {
             knownAppId != null -> Match(MetadataProviders.STEAM, knownAppId.toString(), title, byTitle = false)
-            romPlatforms != null -> searchIgdb(title, romPlatforms) ?: Match(MetadataProviders.NONE, null, null, byTitle = true)
+            // the RomM server's own identification first (by hash and name, many providers), then the exact-name search
+            romPlatforms != null -> searchRomM(game)
+                ?: searchIgdb(title, romPlatforms)
+                ?: Match(MetadataProviders.NONE, null, null, byTitle = true)
             else -> searchSteam(title)
                 ?: searchIgdbFor(game, title)
                 ?: sgdb?.let { searchSgdb(title, it) }
@@ -1186,7 +1227,65 @@ class SteamMetadataRepository(
         MetadataProviders.STEAM -> collectSteam(match.providerId!!.toInt(), sgdb, match.byTitle)
         MetadataProviders.IGDB -> collectIgdb(match.providerId!!.toLong(), title, sgdb)
         MetadataProviders.STEAMGRIDDB -> sgdb?.let { collectSgdb(match.providerId!!.toLong(), it) }
+        MetadataProviders.ROMM -> collectRomM(match, title, sgdb)
         else -> null
+    }
+
+    /**
+     * The ROM's game on the RomM server: the one whose file has the ROM's name on its console (a RomM game not yet
+     * installed is the server's game itself). Null without a server, or when it doesn't have the file.
+     */
+    private suspend fun searchRomM(game: GameEntity): Match? {
+        val server = romm ?: return null
+        val info = optional("RomM") {
+            val romId = game.launchExtras[dev.odinportal.lumen.core.romm.RomMApi.EXTRA_ROM_ID]?.toIntOrNull()
+            if (romId != null) {
+                server.byId(romId)
+            } else {
+                val system = game.launchExtras[dev.odinportal.lumen.core.library.Emulation.EXTRA_SYSTEM] ?: return@optional null
+                val file = dev.odinportal.lumen.core.library.Emulation.fileNameOf(game.launchExtras[dev.odinportal.lumen.core.library.Emulation.EXTRA_DOCUMENT_ID])
+                    ?: return@optional null
+                server.find(system, file)
+            }
+        } ?: return null
+        return Match(MetadataProviders.ROMM, info.romId.toString(), info.name, byTitle = false, igdbId = info.igdbId)
+    }
+
+    /**
+     * What RomM's scan found for the game: IGDB's game when it matched one (with Lumen's usual backgrounds, logos and
+     * SteamGridDB squares), else SteamGridDB's game it matched, with RomM's own text, cover and screenshots filling in.
+     * RomM's cover comes first: it is the one the player sees (and may have chosen) on their server.
+     */
+    private suspend fun collectRomM(match: Match, title: String, sgdb: SgdbAccess?): Collected? {
+        val info = romm?.let { server -> optional("RomM") { server.byId(match.providerId!!.toInt()) } }
+        val name = info?.name ?: match.title ?: title
+        val igdbId = info?.igdbId ?: match.igdbId
+        val fromIgdb = igdbId?.let { optional("IGDB game from RomM") { collectIgdb(it, name, sgdb) } }
+        if (info == null) return fromIgdb?.copy(source = MetadataProviders.ROMM)
+        val fromSgdb = if (fromIgdb == null && info.sgdbId != null && sgdb != null) {
+            optional("SteamGridDB game from RomM") { collectSgdb(info.sgdbId, sgdb) }
+        } else {
+            null
+        }
+        val art = fromIgdb ?: fromSgdb
+        return Collected(
+            source = MetadataProviders.ROMM,
+            description = fromIgdb?.description ?: info.summary,
+            developer = fromIgdb?.developer ?: info.developer,
+            publisher = fromIgdb?.publisher ?: info.publisher,
+            releaseDate = fromIgdb?.releaseDate ?: info.releaseDate,
+            genres = fromIgdb?.genres?.takeIf { it.isNotEmpty() } ?: info.genres,
+            coverUrls = (listOfNotNull(info.coverUrl) + art?.coverUrls.orEmpty()).distinct(),
+            // a screenshot is a background only when nothing better exists (as for IGDB)
+            heroUrls = (art?.heroUrls.orEmpty() + info.screenshotUrls).distinct(),
+            logoUrls = art?.logoUrls.orEmpty(),
+            squareUrls = art?.squareUrls.orEmpty(),
+            screenshotUrls = fromIgdb?.screenshotUrls?.takeIf { it.isNotEmpty() } ?: info.screenshotUrls,
+            sgdbGameId = art?.sgdbGameId ?: info.sgdbId,
+            criticScore = fromIgdb?.criticScore,
+            communityScore = fromIgdb?.communityScore,
+            steamAppId = fromIgdb?.steamAppId,
+        )
     }
 
     /** The exactly named IGDB game (Selene's normalisation), trying the name without tags or marks second. */
@@ -1716,6 +1815,8 @@ class SteamMetadataRepository(
     private suspend fun fetch(url: String, headers: Map<String, String> = emptyMap(), maxBytes: Int = MetadataHttp.MAX_JSON_BYTES): ByteArray {
         awaitRunnable()
         checkAllowed()
+        // the RomM server's pictures go with its sign-in (and may be plain HTTP at home), not through Lumen's allowlist
+        romm?.takeIf { it.owns(url) }?.let { return it.fetch(url, maxBytes) }
         return http.get(url, headers, maxBytes)
     }
 
@@ -1745,6 +1846,8 @@ class SteamMetadataRepository(
 
         /** The art rules' version: a higher one fetches every game's art again once ([refreshArtForNewRules]). */
         private const val ART_RULES = 5
+        /** The RomM server whose identification the ROMs were last fetched again with ([rematchRoms]). */
+        private const val ROMM_MATCH_FILE = ".romm-match"
 
         /** The tiles made on the device from art already there ([rebuildTilesLocally]): 3, Selene's (the cover filling the square). */
         private const val TILES_VERSION = "3"
