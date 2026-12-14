@@ -57,6 +57,15 @@ object GameCopies {
         return group.sortedWith(order)
     }
 
+    /** The apps a Switch game here in more than one version plays in, by the id of each version, the one to play first at the front. */
+    fun switchPlayers(library: List<GameEntry>): Map<String, List<String>> = buildMap {
+        for (group in groups(library.filter { Emulation.switchPlayer(it) != null })) {
+            if (group.size < 2) continue
+            val players = group.sortedWith(order).mapNotNull(Emulation::switchPlayer)
+            group.forEach { put(it.id, players) }
+        }
+    }
+
     /** The copies of one game, the one to play first at the front: by [rank], then source, then compiled before its dump. */
     val order: Comparator<GameEntry> = compareBy<GameEntry>(::rank).thenBy { it.source.ordinal }.thenBy { !Emulation.isCompiledSwitchGame(it.launchExtras) }
 

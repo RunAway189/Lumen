@@ -15,7 +15,9 @@ import dev.odinportal.lumen.core.launch.GameLauncher
 import dev.odinportal.lumen.core.launch.LaunchResult
 import dev.odinportal.lumen.core.library.GameIds
 import dev.odinportal.lumen.core.library.GameSource
+import dev.odinportal.lumen.core.library.Emulation
 import dev.odinportal.lumen.core.library.GameCopies
+import dev.odinportal.lumen.core.romm.RomMCopy
 import dev.odinportal.lumen.core.library.GameEntry
 import dev.odinportal.lumen.core.session.EndedSession
 import dev.odinportal.lumen.core.library.InstallState
@@ -973,6 +975,164 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
             .count { it.installState != InstallState.NOT_INSTALLED && !it.hostOffline && profiles.activeKids?.allows(it.id) != false } > 1
     }
 
+    /** Whether [game] is a Switch dump that Peanuts Native, installed here, could compile and hasn't yet. */
+    fun canCompileInPeanuts(game: GameEntry): Boolean =
+        Emulation.isSwitchDump(game) && profiles.activeKids == null &&
+            Emulation.PEANUTS_NATIVE in deps.libraryActions.installedEmulators(Emulation.SWITCH) &&
+            GameCopies.copiesOf(game, deps.library.games.value).none { Emulation.isCompiledSwitchGame(it.launchExtras) }
+
+    /** Whether Play suggests compiling [game] first: a game Peanuts is known to play, until the player says not to ask. */
+    private fun suggestsPeanuts(game: GameEntry): Boolean =
+        Emulation.peanutsSupports(game.launchExtras) && suspendedGames.none { it.gameId == game.id } &&
+            game.id !in deps.preferences.peanutsDeclined.value && canCompileInPeanuts(game)
+
+    /**
+     * "Compile in Peanuts Native?" (user, 2026-12-14). Peanuts takes no build from another app, so it opens on its own home
+     * and the player starts it there; the compiled game is in the library on the return. [thenPlay]: asked by Play, so the
+     * other answer plays the dump as it is.
+     */
+    fun askCompileInPeanuts(game: GameEntry, thenPlay: Boolean = false) {
+        val player = Emulation.switchPlayer(game)?.takeIf { thenPlay }?.let(Emulation::emulatorName)
+        openDialog(
+            ShellDialog(
+                icon = LumenIcon.EMULATION,
+                title = "Compile in Peanuts Native?",
+                body = (if (Emulation.peanutsSupports(game.launchExtras)) "This game runs better there." else "Peanuts may not support this game.") +
+                    " Pick it in Peanuts and press Build. Saves don't carry over.",
+                yesLabel = "Open Peanuts",
+                noLabel = player?.let { "Play in $it" } ?: "Not now",
+                warning = false,
+                widthSu = ShellDialog.WIDE_WIDTH,
+                switches = if (player != null) listOf(DialogSwitch("Don't ask again", "For this game. Its options can still compile it.", false)) else emptyList(),
+                startOnYes = player == null,
+                onYes = { openApp(Emulation.PEANUTS_NATIVE, "Peanuts Native") },
+                onNo = {
+                    if (player == null) {
+                        sounds.play(UiSound.BACK)
+                    } else {
+                        if (dialog?.switches?.firstOrNull()?.checked == true) deps.preferences.setPeanutsDeclined(deps.preferences.peanutsDeclined.value + game.id)
+                        // closed first: the launch may have a question of its own
+                        dialog = null
+                        launch(game, askSource = false)
+                    }
+                },
+                onBack = if (player == null) null else ({ sounds.play(UiSound.BACK) }),
+            ),
+        )
+    }
+
+    /** The RomM server's file of [game]; null when it has none or doesn't answer. */
+    suspend fun serverCopy(game: GameEntry): RomMCopy? = runCatching { deps.romm.copyOf(game) }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+
+    /**
+     * Game options > Delete: [game]'s files on this device ([here]) and its file on the RomM server ([server]), named with
+     * their size. For good, so it asks; twice for the server, whose file goes for everyone who uses it. What was played and
+     * the favourite stay.
+     */
+    fun askDelete(game: GameEntry, here: Boolean, server: RomMCopy?, onServer: RomMCopy? = server, otherVersion: String? = null) {
+        if (here && gameOpen(game)) {
+            showNotice(game.title, "Close the game first", art = tileArtOf(game))
+            return
+        }
+        if (downloadProgress(game.id) != null) {
+            showNotice(game.title, "Stop the download first", art = tileArtOf(game))
+            return
+        }
+        deps.scope.launch {
+            val files = if (here) runCatching { deps.libraryActions.romFiles(game.id) }.getOrNull() else null
+            val name = if (here) Emulation.fileNameOf(game.launchExtras[Emulation.EXTRA_DOCUMENT_ID]).orEmpty() else server?.fileName.orEmpty()
+            val more = files?.let { it.count - 1 }?.takeIf { it > 0 }?.let { if (it == 1) " and 1 more file" else " and $it more files" }.orEmpty()
+            val size = (files?.bytes ?: server?.sizeBytes?.takeIf { !here && it > 0 })?.let { " (${formatBytes(it)})" }.orEmpty()
+            val after = when {
+                here && server != null -> "It goes from this device and from your RomM server."
+                here && onServer != null -> "It stays on your RomM server, to download again."
+                here && otherVersion != null -> "The $otherVersion version stays."
+                here -> "This may be your only copy."
+                game.installState != InstallState.NOT_INSTALLED -> "It goes from your RomM server. The copy on this device stays."
+                else -> "It goes from your RomM server. There is no copy on this device."
+            }
+            openDialog(
+                ShellDialog(
+                    icon = LumenIcon.DELETE,
+                    title = when {
+                        here && server != null -> "Delete from both?"
+                        here -> "Delete from this device?"
+                        else -> "Delete from RomM?"
+                    },
+                    body = "$name$more$size. $after",
+                    yesLabel = "Delete",
+                    noLabel = "Keep it",
+                    warning = true,
+                    widthSu = ShellDialog.WIDE_WIDTH,
+                    onYes = {
+                        if (server == null) {
+                            delete(game, here, null)
+                        } else {
+                            // closed first: this one's answer opens the next question
+                            dialog = null
+                            askDeleteFromServerAgain(game, here, server)
+                        }
+                    },
+                    onNo = { sounds.play(UiSound.BACK) },
+                ),
+            )
+        }
+    }
+
+    private fun askDeleteFromServerAgain(game: GameEntry, here: Boolean, server: RomMCopy) = openDialog(
+        ShellDialog(
+            icon = LumenIcon.DELETE,
+            title = "Delete it for good?",
+            body = "Everyone who uses your RomM server loses ${server.fileName}. Lumen can't bring it back.",
+            yesLabel = "Delete for good",
+            noLabel = "Keep it",
+            warning = true,
+            widthSu = ShellDialog.WIDE_WIDTH,
+            onYes = { delete(game, here, server) },
+            onNo = { sounds.play(UiSound.BACK) },
+        ),
+    )
+
+    private fun gameOpen(game: GameEntry) = runningGameId == game.id || suspendedGames.any { it.gameId == game.id }
+
+    /** The server's file first: when the server refuses, the copy here stays too. */
+    private fun delete(game: GameEntry, here: Boolean, server: RomMCopy?) {
+        val art = tileArtOf(game)
+        navigator.popToRoot()
+        runLibraryAction("Couldn't delete ${game.title}") {
+            if (here && gameOpen(game)) {
+                showNotice(game.title, "Close the game first", art = art)
+                return@runLibraryAction
+            }
+            server?.let { deps.romm.delete(it) }?.let { problem ->
+                showNotice("Couldn't delete from RomM", problem, art = art)
+                return@runLibraryAction
+            }
+            if (here && !deps.libraryActions.deleteRom(game.id)) {
+                showNotice(if (server == null) "Couldn't delete the file" else "Deleted only from RomM", "Choose the ROMs folder again in Game sources.", art = art)
+                return@runLibraryAction
+            }
+            showNotice(game.title, "Deleted", NoticeKind.DONE, art = art)
+        }
+    }
+
+    /** Peanuts Native's own version: its files are Peanuts' to delete, so it opens there. */
+    fun askDeleteCompiled() {
+        openDialog(
+            ShellDialog(
+                icon = LumenIcon.DELETE,
+                title = "Delete it in Peanuts Native?",
+                body = "Peanuts keeps other files with this game. Delete it there to remove them all.",
+                yesLabel = "Open Peanuts",
+                noLabel = "Keep it",
+                warning = false,
+                widthSu = ShellDialog.WIDTH,
+                onYes = { openApp(Emulation.PEANUTS_NATIVE, "Peanuts Native") },
+                onNo = { sounds.play(UiSound.BACK) },
+            ),
+        )
+    }
+
     var launchingGame by mutableStateOf<GameView?>(null)
         private set
 
@@ -999,6 +1159,10 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
         if (askSource && suspendedGames.none { it.gameId == game.id } && hasSeveralPlaces(game)) {
             // the game is in more than one source: the player picks where it starts (issue 4)
             navigate(Destination.GameOptions(game.id, playOn = true))
+            return
+        }
+        if (askSource && suggestsPeanuts(game)) {
+            askCompileInPeanuts(game, thenPlay = true)
             return
         }
         val kids = profiles.activeKids

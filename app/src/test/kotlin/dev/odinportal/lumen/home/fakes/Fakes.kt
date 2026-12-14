@@ -90,6 +90,14 @@ class FakeLibraryRepository(initial: List<GameEntry>) : LibraryRepository, Libra
     override suspend fun clearPeanutsFolder() {
         peanuts.value = null
     }
+    val deletedRoms = mutableListOf<String>()
+    var canDeleteRoms = true
+    var romFiles = dev.odinportal.lumen.core.library.RomFiles(1, 3_600_000_000L)
+    override suspend fun romFiles(id: String): dev.odinportal.lumen.core.library.RomFiles? = romFiles
+    override suspend fun deleteRom(id: String): Boolean {
+        if (canDeleteRoms) deletedRoms += id
+        return canDeleteRoms
+    }
     override suspend fun suggestedPeanutsFolder(): String? = suggestedPeanuts
     var refreshCount = 0
         private set
@@ -388,6 +396,11 @@ class FakeShellPreferences(swap: Boolean = false, onboardingDone: Boolean = true
     override val pinnedApps: StateFlow<List<String>> = pinned
     override fun setPinnedApps(ids: List<String>) {
         pinned.value = ids.toList()
+    }
+    private val declined = MutableStateFlow<List<String>>(emptyList())
+    override val peanutsDeclined: StateFlow<List<String>> = declined
+    override fun setPeanutsDeclined(ids: List<String>) {
+        declined.value = ids.toList()
     }
     override fun setCardOrder(keys: List<String>) {
         cards.value = keys.toList()

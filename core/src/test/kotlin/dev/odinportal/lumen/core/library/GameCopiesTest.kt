@@ -84,6 +84,9 @@ class GameCopiesTest {
         assertEquals(2, GameCopies.groups(listOf(dump, compiled, other)).size)
         assertEquals("one of them deleted", listOf(dump.id), GameCopies.copiesOf(dump, listOf(dump, other)).map { it.id })
 
+        val both = listOf(Emulation.PEANUTS_NATIVE, "dev.eden.eden_emulator")
+        assertEquals("both apps' icons on either", mapOf(dump.id to both, compiled.id to both), GameCopies.switchPlayers(listOf(dump, compiled, other)))
+
         val secondDump = dump.copy(id = "rom:switch:d")
         assertEquals("two files of one app stay two", 2, GameCopies.groups(listOf(dump, secondDump)).size)
         val onServer = compiled.copy(id = "romm:s:1", packageName = "", installState = InstallState.NOT_INSTALLED)

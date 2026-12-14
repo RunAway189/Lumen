@@ -386,6 +386,18 @@ object Emulation {
         launchExtras[EXTRA_SYSTEM] in SWITCHES &&
             fileNameOf(launchExtras[EXTRA_DOCUMENT_ID])?.substringAfterLast('.', "")?.lowercase() in COMPILED_TYPES
 
+    /** Whether a library game is one Peanuts Native compiled: its files are Peanuts' to delete. */
+    fun isPeanutsGame(launchExtras: Map<String, String>): Boolean = launchExtras[EXTRA_SYSTEM] == SWITCH && isCompiledSwitchGame(launchExtras)
+
+    /** Whether a library game is the dump of a Switch game on this device, which Peanuts Native could compile. */
+    fun isSwitchDump(game: GameEntry): Boolean =
+        game.source == GameSource.EMULATION && game.installState != InstallState.NOT_INSTALLED && game.launchExtras[EXTRA_SYSTEM] == SWITCH &&
+            game.launchExtras[EXTRA_DOCUMENT_ID] != null && !isCompiledSwitchGame(game.launchExtras)
+
+    /** Whether Peanuts Native is known to play the game of these launch data ([PeanutsGames]). */
+    fun peanutsSupports(launchExtras: Map<String, String>): Boolean =
+        switchGameKey(launchExtras)?.substringAfter("$SWITCH:", "")?.let(PeanutsGames::supports) == true
+
     /** The title ID in a Peanuts frontend entry's name (`Game [0100F43008C44000].nutshell`), or null. */
     fun nutshellTitleId(path: String): String? {
         if (!path.endsWith(".nutshell", ignoreCase = true)) return null

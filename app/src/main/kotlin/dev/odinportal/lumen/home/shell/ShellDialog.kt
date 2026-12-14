@@ -37,12 +37,14 @@ class ShellDialog(
     private val unasked: Boolean = false,
     private val onYes: (List<Boolean>) -> Unit,
     private val onNo: () -> Unit,
+    /** B when the other answer does something too (Play): leaves the question with neither. Null: B is the safe answer. */
+    private val onBack: (() -> Unit)? = null,
 ) {
     var switches: List<DialogSwitch> by mutableStateOf(switches)
         private set
 
     /** The hint bar while it is open (QA 2026-12-05: the screen's own hints stayed behind it): B the safe answer, A select. */
-    val hints: HintSet = HintSet(left = listOf(Hint(InputAction.BACK, noLabel)), right = listOf(Hint(InputAction.CONFIRM, "Select")))
+    val hints: HintSet = HintSet(left = listOf(Hint(InputAction.BACK, if (onBack != null) "Cancel" else noLabel)), right = listOf(Hint(InputAction.CONFIRM, "Select")))
 
     /** The focused row: a switch index, or [switches].size for the answers. */
     var focusedRow: Int by mutableIntStateOf(switches.size)
@@ -72,7 +74,11 @@ class ShellDialog(
                 !answersFocused -> toggle(focusedRow)
                 else -> answer(onYesButton)
             }
-            InputAction.BACK -> answer(false)
+            InputAction.BACK -> if (onBack == null) answer(false) else {
+                answered = true
+                onBack()
+                DialogOutcome.NO
+            }
             else -> DialogOutcome.NONE
         }
     }

@@ -104,4 +104,101 @@ class RomMTest {
         )
         assertEquals(listOf(true, false, false), page.map { it.missing })
     }
+
+    /** A server that gives [answers] in turn (status and body) and keeps what it was asked. */
+    private fun <T> server(vararg answers: Pair<Int, String>, use: (RomMConfig) -> T): Pair<T, List<String>> {
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1")).use { socket ->
+            val thread = kotlin.concurrent.thread {
+                for ((status, body) in answers) runCatching {
+                    socket.accept().use { client ->
+                        val input = client.getInputStream()
+                        val head = StringBuilder()
+                        while (!head.endsWith("\r\n\r\n")) head.append(input.read().toChar())
+                        val length = Regex("Content-Length: (\\d+)").find(head)?.groupValues?.get(1)?.toInt() ?: 0
+                        asked += head.lines().first() + "|" + String(input.readNBytes(length))
+                        client.getOutputStream().write("HTTP/1.1 $status X\r\nContent-Length: ${body.length}\r\n\r\n$body".toByteArray())
+                    }
+                }
+            }
+            val result = use(RomMConfig("http://127.0.0.1:${socket.localPort}", "paolo", "x"))
+            socket.close()
+            thread.join(2_000)
+            return result to asked.toList()
+        }
+    }
+
+    private fun library(config: RomMConfig) = RomMLibrary(
+        org.robolectric.RuntimeEnvironment.getApplication(),
+        RomMStore(PlainCipher, MemoryStorage()).also { kotlinx.coroutines.runBlocking { it.save(config) } },
+    )
+
+    private object PlainCipher : dev.odinportal.lumen.core.metadata.SecretCipher {
+        override fun encrypt(plaintext: ByteArray) = dev.odinportal.lumen.core.metadata.Sealed(ByteArray(0), plaintext)
+        override fun decrypt(sealed: dev.odinportal.lumen.core.metadata.Sealed) = sealed.ciphertext
+    }
+
+    private class MemoryStorage : dev.odinportal.lumen.core.metadata.SealedStorage {
+        private val kept = mutableMapOf<String, dev.odinportal.lumen.core.metadata.Sealed?>()
+        override suspend fun read(name: String) = kept[name]
+        override suspend fun write(name: String, sealed: dev.odinportal.lumen.core.metadata.Sealed?) {
+            kept[name] = sealed
+        }
+    }
+
+    private val copy = RomMCopy(7, "Crash.chd", 5)
+
+    /** User, 2026-12-14: the entry and its file go, after a look that the id still is that file. */
+    @Test
+    fun deleteAsksForTheEntryAndItsFile() {
+        val (problem, asked) = server(200 to """{"id":7,"fs_name":"Crash.chd"}""", 200 to """{"successful_items":1,"failed_ids":[],"errors":[]}""") {
+            kotlinx.coroutines.runBlocking { library(it).delete(copy) }
+        }
+        assertNull(problem)
+        assertEquals("GET /api/roms/7 HTTP/1.1|", asked[0])
+        assertEquals("POST /api/roms/delete HTTP/1.1", asked[1].substringBefore('|'))
+        val body = org.json.JSONObject(asked[1].substringAfter('|'))
+        assertEquals("[7]", body.getJSONArray("roms").toString())
+        assertEquals("[7]", body.getJSONArray("delete_from_fs").toString())
+    }
+
+    @Test
+    fun anotherFileUnderThatIdIsNotDeleted() {
+        val (problem, asked) = server(200 to """{"id":7,"fs_name":"Another.chd"}""") { kotlinx.coroutines.runBlocking { library(it).delete(copy) } }
+        assertEquals("The game changed on the server. Try again.", problem)
+        assertEquals(1, asked.size)
+    }
+
+    @Test
+    fun aRefusalOrAFailureIsSaid() {
+        val rom = 200 to """{"id":7,"fs_name":"Crash.chd"}"""
+        val (refused) = server(rom, 403 to "{}") { kotlinx.coroutines.runBlocking { library(it).delete(copy) } }
+        assertEquals("Your RomM sign-in can't delete games. It needs permission to modify ROMs.", refused)
+        val (failed) = server(rom, 200 to """{"successful_items":0,"failed_ids":[7],"errors":["x"]}""") { kotlinx.coroutines.runBlocking { library(it).delete(copy) } }
+        assertEquals("The server couldn't delete the game.", failed)
+        val (moved, asked) = server(rom, 302 to "") { kotlinx.coroutines.runBlocking { library(it).delete(copy) } }
+        assertEquals("The server answered 302.", moved)
+        assertEquals("never asked again elsewhere", 2, asked.size)
+    }
+
+    /** Which file of the server a library game is: by its id, its name, or a Switch game's title ID; never one that is gone. */
+    @Test
+    fun aGamesCopyOnTheServerIsFound() {
+        val platforms = 200 to """[{"id":4,"slug":"switch","fs_slug":"switch","name":"Switch","rom_count":3}]"""
+        val roms = 200 to """{"items":[{"id":1,"fs_name":"DK [01009D901BC56000][v65536].xci","fs_size_bytes":9,"platform_id":4},
+            {"id":2,"fs_name":"Old.nsp","platform_id":4,"missing_from_fs":true}],"total":2}"""
+        val (found) = server(platforms, roms) { config ->
+            val library = library(config)
+            fun copyOf(vararg extras: Pair<String, String>) = kotlinx.coroutines.runBlocking { library.copyOf(mapOf(Emulation.EXTRA_SYSTEM to "switch", *extras)) }
+            listOf(
+                copyOf(RomMApi.EXTRA_ROM_ID to "1"),
+                copyOf(Emulation.EXTRA_DOCUMENT_ID to "SD:ROMs/switch/DK [01009D901BC56000][v65536].xci"),
+                copyOf(Emulation.EXTRA_DOCUMENT_ID to "SD:Peanuts Native/01009D901BC56000/DK.nup"),
+                copyOf(Emulation.EXTRA_DOCUMENT_ID to "SD:ROMs/switch/Old.nsp"),
+                copyOf(Emulation.EXTRA_DOCUMENT_ID to "SD:ROMs/switch/Other.nsp"),
+            )
+        }
+        assertEquals(listOf(1, 1, 1, null, null), found.map { it?.romId })
+        assertEquals(9L, found.first()?.sizeBytes)
+    }
 }

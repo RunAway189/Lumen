@@ -34,6 +34,9 @@ data class RomMState(
     val progress: Float = 0f,
 )
 
+/** A game's file on the RomM server, to delete: its id there, its name and its size. */
+data class RomMCopy(val romId: Int, val fileName: String, val sizeBytes: Long)
+
 /**
  * A RomM server's games in the Emulators tab (players on Reddit, 2026-12-07): every ROM on a platform Lumen plays shows
  * as not installed; Install downloads its file into the ROMs folder's folder for its system, where the ROMs folder's own
@@ -282,6 +285,38 @@ class RomMLibrary(
                 mutable.update { it.copy(downloading = null, progress = 0f) }
             }
         }
+
+    /**
+     * The server's file of a library game ([launchExtras]): its own for a game listed from the server, else the one with the
+     * same name on the same system, else a Switch game's by its title ID. Null when the server has none or doesn't answer.
+     */
+    suspend fun copyOf(launchExtras: Map<String, String>): RomMCopy? {
+        val system = launchExtras[Emulation.EXTRA_SYSTEM] ?: return null
+        val idx = freshIndex() ?: return null
+        val rom = launchExtras[RomMApi.EXTRA_ROM_ID]?.let { id -> id.toIntOrNull()?.let(idx.byId::get) ?: return null }
+            ?: Emulation.fileNameOf(launchExtras[Emulation.EXTRA_DOCUMENT_ID])?.let { idx.byFile[fileKey(system, it)] }?.takeIf { !it.missing }
+            ?: Emulation.switchGameKey(launchExtras)?.let(idx.bySwitchTitle::get)
+        return rom?.takeIf { !it.missing }?.let { RomMCopy(it.id, it.fileName, it.sizeBytes) }
+    }
+
+    /**
+     * Deletes [copy] from the server for good, file and all; null when it's gone, else why not. The server is asked first
+     * whether that id still is that file, so a list read earlier never deletes another one.
+     */
+    suspend fun delete(copy: RomMCopy): String? = withContext(Dispatchers.IO) {
+        val cfg = current() ?: return@withContext "RomM isn't set up any more."
+        try {
+            val client = clientFor(cfg)
+            if (client.rom(copy.romId).fileName != copy.fileName) return@withContext "The game changed on the server. Try again."
+            client.delete(copy.romId)
+            null
+        } catch (e: IOException) {
+            e.message ?: "The server didn't answer."
+        } finally {
+            // read again next time, also after a try that may have got through
+            index = null
+        }
+    }
 
     private fun childFolder(treeUri: Uri, parentId: String, name: String): String? {
         findChild(treeUri, parentId, name, folder = true)?.let { return it }
