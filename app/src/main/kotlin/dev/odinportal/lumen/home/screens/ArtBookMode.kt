@@ -479,7 +479,7 @@ fun rememberArtBookState(): ArtBookState = rememberSaveable(saver = ArtBookState
  * ([ArtBookState.gamesOpen]) its own; [focused] is the list's game, [running] the game playing now (X closes it), [menu]
  * the sort menu being up. Up / Down's jump of ten goes unlabelled (a shorter guide, user 2026-12-07).
  */
-fun artBookHints(open: Boolean = false, focused: GameView? = null, running: String? = null, menu: Boolean = false): List<Hint> {
+fun artBookHints(open: Boolean = false, focused: GameView? = null, running: String? = null, menu: Boolean = false, downloading: Boolean = false): List<Hint> {
     if (!open) return listOf(Hint(InputAction.CONFIRM, "Open"))
     if (menu) return listOf(Hint(InputAction.BACK, "Close"), Hint(InputAction.CONFIRM, "Select"))
     if (focused == null) return listOf(Hint(InputAction.BACK, "Back"), Hint(InputAction.NEXT_FILTER, "Sort"))
@@ -494,7 +494,7 @@ fun artBookHints(open: Boolean = false, focused: GameView? = null, running: Stri
             when {
                 isRunning -> "Resume"
                 focused.entry.hostOffline -> PC_OFFLINE
-                focused.entry.installState == InstallState.NOT_INSTALLED -> "Install"
+                focused.entry.installState == InstallState.NOT_INSTALLED -> if (downloading) dev.odinportal.lumen.home.ui.STOP_DOWNLOAD else "Install"
                 else -> "Play"
             },
         ),

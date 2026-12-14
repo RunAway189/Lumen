@@ -131,6 +131,7 @@ fun LumenShell(controller: ShellController, systemReducedMotion: Boolean) {
             LocalClockText provides clock,
             LocalFocusMoved provides onFocusMoved,
             LocalUiSound provides playSound,
+            dev.odinportal.lumen.home.ui.LocalDownloadProgress provides controller::downloadProgress,
             LocalInputDispatch provides dispatch,
             // what the popup panels' frosted glass blurs (the art here, each screen's content there)
             dev.odinportal.lumen.home.ui.LocalPanelHaze provides panelHaze,

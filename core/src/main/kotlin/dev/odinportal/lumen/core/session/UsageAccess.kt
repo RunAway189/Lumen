@@ -24,6 +24,9 @@ interface UsageAccess {
      */
     fun isStillOpen(packageName: String, fromMillis: Long, toMillis: Long): Boolean? = null
 
+    /** The activity of [packageName] last in front since [fromMillis]; null without usage access or when none was. */
+    fun lastActivity(packageName: String, fromMillis: Long, toMillis: Long): String? = null
+
     companion object {
         fun create(context: Context): UsageAccess = AndroidUsageAccess(context)
 
@@ -64,6 +67,19 @@ class AndroidUsageAccess(private val context: Context) : UsageAccess {
             UsageEventRecord(event.timeStamp, event.eventType, event.packageName, event.className)
         }
         return OpenActivities.stillOpen(records, packageName)
+    }
+
+    override fun lastActivity(packageName: String, fromMillis: Long, toMillis: Long): String? {
+        if (!isGranted() || toMillis <= fromMillis) return null
+        val usageStats = context.getSystemService(UsageStatsManager::class.java)
+        val events = usageStats.queryEvents(fromMillis, toMillis) ?: return null
+        val records = generateSequence {
+            if (!events.hasNextEvent()) return@generateSequence null
+            val event = UsageEvents.Event()
+            events.getNextEvent(event)
+            UsageEventRecord(event.timeStamp, event.eventType, event.packageName, event.className)
+        }
+        return OpenActivities.lastInFront(records, packageName)
     }
 }
 
@@ -112,6 +128,10 @@ object OpenActivities {
             else -> true
         }
     }
+
+    /** The activity of [packageName] that came to the front last, or null when none did. */
+    fun lastInFront(events: Sequence<UsageEventRecord>, packageName: String): String? =
+        events.lastOrNull { it.packageName == packageName && it.type == UsageEvents.Event.ACTIVITY_RESUMED }?.className
 }
 
 data class UsageEventRecord(val timeMillis: Long, val type: Int, val packageName: String?, val className: String?)

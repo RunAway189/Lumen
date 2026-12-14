@@ -1,5 +1,6 @@
 package dev.odinportal.lumen.home.screens
 
+import dev.odinportal.lumen.home.ui.STOP_DOWNLOAD
 import dev.odinportal.lumen.home.ui.layoutSnapshot
 import dev.odinportal.lumen.home.shell.swipeSteps
 import androidx.compose.ui.platform.testTag
@@ -206,11 +207,14 @@ enum class SourceTab(override val label: String, val source: GameSource?) : Home
  * a PC that is on, else GameNative's ([GameCopies.rank]). The Steam copies of GameNative and DroidDeck, and games of those
  * two and Moonlight with the same title, are one game. Other games pass through untouched.
  */
-/** Tabs that mix sources (All, and platforms: PC holds GameNative's and DroidDeck's copies of a Steam game) show one copy of each game. */
-fun oneCopyIn(tab: HomeTab): Boolean = tab == SourceTab.ALL || tab is PlatformTab
+/**
+ * Tabs that can hold a game's copies show one of them: All, platforms (PC holds GameNative's and DroidDeck's copies of a Steam
+ * game) and Emulators (a Switch game as a dump and compiled).
+ */
+fun oneCopyIn(tab: HomeTab): Boolean = tab == SourceTab.ALL || tab == SourceTab.EMULATION || tab is PlatformTab
 
 fun oneCopyPerGame(games: List<GameView>): List<GameView> {
-    val keep = GameCopies.groups(games.map { it.entry }).mapTo(HashSet()) { group -> group.minWith(compareBy(GameCopies::rank).thenBy { it.source.ordinal }).id }
+    val keep = GameCopies.groups(games.map { it.entry }).mapTo(HashSet()) { group -> group.minWith(GameCopies.order).id }
     return games.filter { it.entry.id in keep }
 }
 
@@ -1171,6 +1175,8 @@ fun HomeScreen(controller: ShellController, entry: BackStackEntry) {
             artBook.selectedKey?.let { artBook.games.selected(it, artBook.games.shown(it, artGames[it].orEmpty())) }
                 ?.takeIf { controller.isRunning(it.entry) }?.id ?: controller.runningGameId,
             menu = artBook.games.menuOpen,
+            downloading = artBook.selectedKey?.let { artBook.games.selected(it, artBook.games.shown(it, artGames[it].orEmpty())) }
+                ?.let { controller.downloadLabel(it.entry) } != null,
         ),
     )
 
@@ -1399,7 +1405,7 @@ private fun HomeHints(
                     // dropped here (user, 2026-12-08); Game options stays.
                     if (running) null else Hint(InputAction.INFO, "Details"),
                     Hint(InputAction.ALT, "Game options"),
-                    if (running) null else Hint(InputAction.CONFIRM, if (library.firstOrNull { it.id == focusedId }?.hostOffline == true) PC_OFFLINE else if (install) "Install" else "Play"),
+                    if (running) null else Hint(InputAction.CONFIRM, if (library.firstOrNull { it.id == focusedId }?.hostOffline == true) PC_OFFLINE else if (install) { if (library.firstOrNull { it.id == focusedId }?.let(controller::downloadLabel) != null) STOP_DOWNLOAD else "Install" } else "Play"),
                 )
             } else {
                 emptyList()

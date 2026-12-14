@@ -174,6 +174,12 @@ class RoomSessionTrackerTest {
         assertEquals(true, OpenActivities.stillOpen(diedThenStartedAgain, "pkg.a"))
         assertEquals(false, OpenActivities.stillOpen(shutDown, "pkg.a"))
         assertNull(OpenActivities.stillOpen(sequenceOf(event(5_000, RESUMED, "pkg.other", "X")), "pkg.a"))
+        val gameThenList = sequenceOf(
+            event(1_000, RESUMED, "pkg.a", "Game"), event(2_000, PAUSED, "pkg.a", "Game"),
+            event(2_000, RESUMED, "pkg.a", "List"), event(3_000, PAUSED, "pkg.a", "List"), event(3_000, RESUMED, "pkg.other", "X"),
+        )
+        assertEquals("List", OpenActivities.lastInFront(gameThenList, "pkg.a"))
+        assertNull(OpenActivities.lastInFront(gameThenList, "pkg.b"))
     }
 
     @Test

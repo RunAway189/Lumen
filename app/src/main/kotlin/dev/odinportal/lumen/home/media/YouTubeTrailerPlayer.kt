@@ -22,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.viewinterop.AndroidView
 
 /**
@@ -121,10 +120,7 @@ class YouTubeTrailerPlayer(context: Context) : TrailerPlayer {
             val width = maxOf(maxWidth, maxHeight * 16f / 9f)
             AndroidView(
                 factory = { webView.also { (it.parent as? ViewGroup)?.removeView(it) } },
-                modifier = Modifier.wrapContentSize(unbounded = true).requiredSize(width, width * 9f / 16f).graphicsLayer {
-                    scaleX = CROP_SCALE
-                    scaleY = CROP_SCALE
-                },
+                modifier = Modifier.wrapContentSize(unbounded = true).requiredSize(width, width * 9f / 16f),
             )
         }
     }
@@ -167,8 +163,6 @@ class YouTubeTrailerPlayer(context: Context) : TrailerPlayer {
         /** The page's origin, sent to YouTube as the embedding site (embeds without a referrer are refused). */
         const val BASE_URL = "https://dev.odinportal.lumen"
 
-        /** Slight zoom so YouTube's title bar and corner branding fall outside the slot. */
-        const val CROP_SCALE = 1.06f
         private const val STATE_ENDED = 0
         private const val STATE_PLAYING = 1
 
@@ -177,14 +171,13 @@ class YouTubeTrailerPlayer(context: Context) : TrailerPlayer {
         private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{11}$")
 
         /**
-         * The page is a fixed 1280x720 CSS px stage scaled into the slot: YouTube then picks a 720p stream, and the
-         * player never sees the zero height the WebView's layout viewport reports here.
+         * The page is a fixed 1280x720 CSS px stage the page itself scales to its width, again whenever that changes (the
+         * WebView's own fit is set once at load: with the slot not laid out yet, only the video's top left corner showed,
+         * user 2026-12-14). YouTube then picks a 720p stream, and the player
+         * never sees the zero height the WebView's layout viewport reports here.
          */
         private const val LAYOUT_WIDTH_CSS_PX = 1280
         private const val LAYOUT_HEIGHT_CSS_PX = 720
-
-        /** Crops the title bar and corner buttons YouTube draws over an embed. */
-        private const val CHROME_CROP_SCALE = 1.16
 
         /** YouTube hides its title bar a few seconds into playback; the slot is revealed after that. */
         private const val CHROME_HIDE_DELAY_MS = 1_000L
@@ -192,14 +185,20 @@ class YouTubeTrailerPlayer(context: Context) : TrailerPlayer {
         fun embedHtml(videoId: String, muted: Boolean, loop: Boolean, generation: Int): String = """
             <!DOCTYPE html>
             <html><head>
-            <meta name="viewport" content="width=$LAYOUT_WIDTH_CSS_PX">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
             <style>
-            html, body { margin: 0; padding: 0; width: ${LAYOUT_WIDTH_CSS_PX}px; height: ${LAYOUT_HEIGHT_CSS_PX}px; background: #000; overflow: hidden; }
-            #player, iframe { position: fixed; top: 0; left: 0; width: ${LAYOUT_WIDTH_CSS_PX}px; height: ${LAYOUT_HEIGHT_CSS_PX}px; border: 0; pointer-events: none; transform: scale($CHROME_CROP_SCALE); transform-origin: center; }
+            html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
+            #stage { position: fixed; top: 0; left: 0; width: ${LAYOUT_WIDTH_CSS_PX}px; height: ${LAYOUT_HEIGHT_CSS_PX}px; transform-origin: 0 0; }
+            #player, iframe { position: absolute; top: 0; left: 0; width: ${LAYOUT_WIDTH_CSS_PX}px; height: ${LAYOUT_HEIGHT_CSS_PX}px; border: 0; pointer-events: none; }
             </style>
             </head><body>
-            <div id="player"></div>
+            <div id="stage"><div id="player"></div></div>
             <script>
+            function lumenFit() {
+              if (window.innerWidth > 0) document.getElementById('stage').style.transform = 'scale(' + window.innerWidth / $LAYOUT_WIDTH_CSS_PX + ')';
+            }
+            window.addEventListener('resize', lumenFit);
+            lumenFit();
             var player = null;
             function onYouTubeIframeAPIReady() {
               player = new YT.Player('player', {

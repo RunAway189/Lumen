@@ -624,6 +624,7 @@ internal fun SpotlightContent(
                     onAchievements = { controller.navigate(Destination.Achievements(it.id)) },
                     sourcePackage = controller.deps.sourceApps::packageName,
                     isRunning = { controller.isRunning(it.entry) },
+                    downloadLabel = { controller.downloadLabel(it.entry) },
                     compat = controller.deps.gameNativeCompat,
                     onPillsPlaced = { pillsMiddlePx.floatValue = it },
                     showStats = spotlightSettings.stats,
@@ -1064,6 +1065,7 @@ private fun GameBlock(
     onAchievements: (GameView) -> Unit,
     sourcePackage: (GameSource) -> String?,
     isRunning: (GameView) -> Boolean,
+    downloadLabel: (GameView) -> String?,
     compat: dev.odinportal.lumen.core.library.GameNativeCompatibility,
     /** The pills row's middle, in root pixels. */
     onPillsPlaced: (Float) -> Unit = {},
@@ -1159,10 +1161,11 @@ private fun GameBlock(
             ) {
                 val install = !running && shown.entry.installState == dev.odinportal.lumen.core.library.InstallState.NOT_INSTALLED
                 ActionPill(
-                    if (running) "Resume" else if (shown.entry.hostOffline) PC_OFFLINE else if (install) "Install" else "Play",
+                    if (running) "Resume" else if (shown.entry.hostOffline) PC_OFFLINE else if (install) downloadLabel(shown) ?: "Install" else "Play",
                     focus,
                     HomeKeys.PILL_PLAY,
                     onPlay,
+                    download = if (install) dev.odinportal.lumen.home.ui.LocalDownloadProgress.current(shown.id) else null,
                 )
                 // Selene: the Details pill becomes Close Game while the game runs (X does the same)
                 ActionPill(if (running) "Close Game" else "Details", focus, HomeKeys.PILL_DETAILS, if (running) onClose else onDetails)

@@ -71,6 +71,27 @@ class GameCopiesTest {
         assertEquals(listOf(9L, 9L), shared.map { it.lastPlayedAtMillis })
     }
 
+    /** One Switch game as a dump (Eden) and compiled (Peanuts): one game, its copies by app (user, 2026-12-14). */
+    @Test
+    fun aSwitchDumpAndItsCompiledGameAreOneGame() {
+        fun switch(id: String, app: String, document: String, state: InstallState = InstallState.INSTALLED) =
+            game("rom:switch:$id", "Mario Kart 8 Deluxe", GameSource.EMULATION, state)
+                .copy(packageName = app, launchExtras = mapOf(Emulation.EXTRA_SYSTEM to Emulation.SWITCH, Emulation.EXTRA_DOCUMENT_ID to document))
+        val dump = switch("a", "dev.eden.eden_emulator", "75D7:ROMs/switch/Mario Kart 8 Deluxe [0100152000022000][v0].xci")
+        val compiled = switch("b", Emulation.PEANUTS_NATIVE, "75D7:Peanuts Native/0100152000022000/Mario Kart 8 Deluxe.nup")
+        val other = switch("c", "dev.eden.eden_emulator", "75D7:ROMs/switch/Super Mario Odyssey [0100000000010000].nsp")
+        assertEquals("the compiled game first", listOf(compiled.id, dump.id), GameCopies.copiesOf(dump, listOf(dump, compiled, other)).map { it.id })
+        assertEquals(2, GameCopies.groups(listOf(dump, compiled, other)).size)
+        assertEquals("one of them deleted", listOf(dump.id), GameCopies.copiesOf(dump, listOf(dump, other)).map { it.id })
+
+        val secondDump = dump.copy(id = "rom:switch:d")
+        assertEquals("two files of one app stay two", 2, GameCopies.groups(listOf(dump, secondDump)).size)
+        val onServer = compiled.copy(id = "romm:s:1", packageName = "", installState = InstallState.NOT_INSTALLED)
+        assertEquals(2, GameCopies.groups(listOf(dump, onServer)).size)
+        assertEquals(null, Emulation.switchPlayer(onServer))
+        assertEquals(Emulation.PEANUTS_NATIVE, Emulation.switchPlayer(compiled))
+    }
+
     /** Issue 18: ELDEN RING pinned from Winlator and GameHub is the same game as GameNative's, one copy per runner. */
     @Test
     fun runnerShortcutsAreCopiesOfThePcGameOnePerRunner() {

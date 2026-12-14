@@ -769,6 +769,9 @@ class AndroidMediaStorage(
     }
 }
 
+/** How far back to look for the screen an app was last on. */
+private const val LAST_SCREEN_WINDOW_MILLIS = 24 * 60 * 60 * 1000L
+
 class AndroidGameProcesses(
     private val context: Context,
     private val privileged: dev.odinportal.lumen.privileged.PrivilegedGateway? = null,
@@ -778,6 +781,11 @@ class AndroidGameProcesses(
     /** Through Shizuku (ADR-0019 amendment); anything but a reading (no backend, refused, failed) tells nothing. */
     override suspend fun runState(packageName: String): dev.odinportal.lumen.privileged.PackageRunState? =
         (privileged?.readRunState(packageName) as? dev.odinportal.lumen.privileged.RunStateResult.Seen)?.state
+
+    override suspend fun onMainScreen(packageName: String): Boolean = withContext(Dispatchers.IO) {
+        val main = context.packageManager.getLaunchIntentForPackage(packageName)?.component?.className ?: return@withContext false
+        usageAccess.lastActivity(packageName, now() - LAST_SCREEN_WINDOW_MILLIS, now()) == main
+    }
 
     override suspend fun taskId(packageName: String): Int? = privileged?.taskIdOf(packageName)
 

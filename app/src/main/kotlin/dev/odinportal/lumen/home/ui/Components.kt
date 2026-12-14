@@ -1,5 +1,8 @@
 package dev.odinportal.lumen.home.ui
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.onSizeChanged
@@ -207,6 +210,8 @@ fun ActionPill(
     heightSu: Float = LumenSpacing.PILL_HEIGHT,
     leading: (@Composable (Color) -> Unit)? = null,
     paddingSu: Float = 36f,
+    /** A download's progress (0 to 1): the button fills up from its left and shows the download mark; null: a plain button. */
+    download: Float? = null,
 ) {
     val colors = Lumen.colors
     val shapes = Lumen.shapes
@@ -235,12 +240,21 @@ fun ActionPill(
             .height(heightSu.su)
             .widthIn(min = minWidthSu.su)
             .background(fill, shapes.pill)
+            .then(
+                if (download == null) {
+                    Modifier
+                } else {
+                    val filled = lerpColor(colors.inkAt(DOWNLOAD_FILL_ALPHA), colors.accent.copy(alpha = DOWNLOAD_FILL_FOCUSED_ALPHA), progress)
+                    Modifier.clip(shapes.pill).drawBehind { drawRect(filled, size = Size(size.width * download, size.height)) }
+                },
+            )
             .lumenFocusable(focus, key, onActivate, onFocusChanged = { focused = it })
             .padding(horizontal = paddingSu.su),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LumenSpacing.S10.su)) {
             leading?.invoke(textColor)
+            if (download != null) LumenIconImage(LumenIcon.DOWNLOADING, textColor, Modifier.size(22.su))
             if (label.isNotEmpty()) LText(label, Lumen.typography.body.pillCentered(), color = textColor)
         }
     }
@@ -257,6 +271,8 @@ fun buttonText(colors: dev.odinportal.lumen.home.theme.LumenColors, progress: Fl
     lerpColor(colors.ink, colors.scrim.copy(alpha = 1f), progress)
 
 internal const val BUTTON_GLASS_ALPHA = 0.16f
+private const val DOWNLOAD_FILL_ALPHA = 0.34f
+private const val DOWNLOAD_FILL_FOCUSED_ALPHA = 0.55f
 private const val BUTTON_SHADOW_SU = 18f
 private const val BUTTON_SHADOW_ALPHA = 0.35f
 
@@ -378,6 +394,9 @@ private const val HINT_HOLD_SU = 13f
 
 /** The A button's labels on a game, which change as focus moves. */
 private val PLAY_LABELS = listOf("Play", "Install", "Resume")
+
+/** The A button on a game being downloaded from RomM. */
+internal const val STOP_DOWNLOAD = "Stop download"
 
 /** A hint's test tag: the hint bar shows each button at most once. */
 fun hintTag(action: InputAction): String = "hint:${action.name}"

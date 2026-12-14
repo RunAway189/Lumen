@@ -71,6 +71,9 @@ class TrailerBackendTest {
         // Lumen#6: R3's unmute plays on a trailer a lost audio focus paused
         assertTrue("player.getPlayerState() === 2) { player.playVideo(); }" in html)
         assertTrue("loop: 0" in YouTubeTrailerPlayer.embedHtml("HLUY1nICQRY", muted = false, loop = false, generation = 1))
+        // the whole 16:9 picture fits the card, at whatever size it ends up: no crop, and a fit again on every resize
+        assertTrue("window.addEventListener('resize', lumenFit)" in html)
+        assertTrue("'scale(' + window.innerWidth / 1280 + ')'" in html)
         assertEquals(setOf(100, 101, 150), YouTubeTrailerPlayer.UNPLAYABLE_ERRORS)
     }
 }

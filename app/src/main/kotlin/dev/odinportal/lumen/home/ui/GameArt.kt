@@ -1,5 +1,7 @@
 package dev.odinportal.lumen.home.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import coil3.request.transformations
 import android.graphics.Matrix
 import android.graphics.SweepGradient
@@ -405,7 +407,9 @@ fun SpotlightTile(
 private fun androidx.compose.foundation.layout.BoxScope.TileContent(game: GameView, focus: () -> Float = { 0f }) {
     val notInstalled = game.entry.installState == InstallState.NOT_INSTALLED
     TileFace(game, Modifier.fillMaxSize().notInstalledDim(notInstalled).clip(Lumen.shapes.spotlightCardClip))
-    if (notInstalled) DownloadBadge(Modifier.align(Alignment.BottomEnd).padding(end = 8.su, bottom = 8.su))
+    if (notInstalled) DownloadBadge(Modifier.align(Alignment.BottomEnd).padding(end = 8.su, bottom = if (LocalDownloadProgress.current(game.id) == null) 8.su else 20.su))
+    SwitchPlayerBadge(game, Modifier.align(Alignment.BottomEnd).padding(end = 8.su, bottom = 8.su))
+    DownloadBar(game, Modifier.align(Alignment.BottomCenter))
 }
 
 /**
@@ -626,6 +630,53 @@ internal fun DownloadBadge(modifier: Modifier) {
     }
 }
 
+/** How far (0 to 1) a game's download from RomM is, by game id; null for a game not being downloaded. */
+internal val LocalDownloadProgress = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Float?> { { null } }
+
+/** A game's download along the foot of its tile, wherever the focus is. Nothing for a game not being downloaded. */
+@Composable
+internal fun DownloadBar(game: GameView, modifier: Modifier) {
+    val progress = LocalDownloadProgress.current(game.id) ?: return
+    val colors = Lumen.colors
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(3.su)
+    Box(
+        modifier
+            .padding(8.su)
+            .fillMaxWidth()
+            .height(6.su)
+            .clip(shape)
+            .background(colors.scrimAt(0.7f))
+            .testTag(downloadBarTag(game.id)),
+    ) {
+        Box(Modifier.fillMaxWidth(progress).fillMaxSize().background(colors.accent, shape))
+    }
+}
+
+internal fun downloadBarTag(id: String) = "downloadBar:$id"
+
+/**
+ * The icon of the app a Switch game plays in, on its tile: a dump (Eden) and a compiled game (Peanuts Native) look the same
+ * otherwise (user, 2026-12-14). Nothing for any other game.
+ */
+@Composable
+internal fun SwitchPlayerBadge(game: GameView, modifier: Modifier) {
+    val player = dev.odinportal.lumen.core.library.Emulation.switchPlayer(game.entry) ?: return
+    val icon by dev.odinportal.lumen.home.images.rememberAppIcon(player)
+    val shown = icon ?: return
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(8.su)
+    androidx.compose.foundation.Image(
+        shown,
+        null,
+        modifier
+            .size(34.su)
+            .clip(shape)
+            .border(Lumen.scale.strokeDp(1f), Lumen.colors.ink25, shape)
+            .testTag(switchPlayerTag(game.id)),
+    )
+}
+
+internal fun switchPlayerTag(id: String) = "switchPlayer:$id"
+
 @Composable
 private fun TileFace(game: GameView, modifier: Modifier) {
     val px = decodePx(Lumen.scale, LumenSpacing.SPOTLIGHT_TILE, LumenFocus.tile.scale)
@@ -709,6 +760,8 @@ fun TrailerCard(
                 video(Modifier.fillMaxSize().graphicsLayer { alpha = videoAlpha() })
                 SoundBadge(soundOn, Modifier.align(Alignment.BottomEnd).padding(end = 15.su, bottom = 15.su).graphicsLayer { alpha = videoAlpha() })
             }
+            // over the trailer, which covers the tile and its own bar (user, 2026-12-14); closing, the tile's face has it
+            if (!closing) DownloadBar(game, Modifier.align(Alignment.BottomCenter))
         }
     }
 }
@@ -805,7 +858,9 @@ fun CoverCard(
             decodePx(scale, LumenSpacing.LIBRARY_COVER_WIDTH, LumenFocus.cover.scale),
             decodePx(scale, LumenSpacing.LIBRARY_COVER_HEIGHT, LumenFocus.cover.scale),
         )
-        if (notInstalled) DownloadBadge(Modifier.align(Alignment.BottomEnd).padding(end = 10.su, bottom = 10.su))
+        if (notInstalled) DownloadBadge(Modifier.align(Alignment.BottomEnd).padding(end = 10.su, bottom = if (LocalDownloadProgress.current(game.id) == null) 10.su else 22.su))
+        SwitchPlayerBadge(game, Modifier.align(Alignment.BottomEnd).padding(end = 10.su, bottom = 10.su))
+        DownloadBar(game, Modifier.align(Alignment.BottomCenter))
     }
 }
 

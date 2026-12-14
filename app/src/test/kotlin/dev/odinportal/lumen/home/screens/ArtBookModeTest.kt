@@ -147,8 +147,10 @@ class ArtBookModeTest {
 
     @Test
     fun lumenSectionsMapToTheThemesNames() {
-        // every console Lumen knows has the theme's panel and logo
-        for (system in Emulation.systems) {
+        // every console Lumen knows has the theme's panel and logo, but Switch 2, which the theme doesn't have: its games'
+        // art and its name, not the Switch's
+        assertNull(ArtBookAssets.nameFor("system:switch2"))
+        for (system in Emulation.systems.filter { it.id != Emulation.SWITCH_2 }) {
             assertEquals("console ${system.id}", system.id, ArtBookAssets.nameFor("system:${system.id}"))
         }
         assertEquals("n3ds", ArtBookAssets.nameFor("system:n3ds"))
