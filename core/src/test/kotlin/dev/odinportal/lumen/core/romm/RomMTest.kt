@@ -93,4 +93,15 @@ class RomMTest {
         assertEquals("http://192.168.1.50:8080", RomMClient.parseAddress("192.168.1.50:8080/").toString())
         assertNull(RomMClient.parseAddress("  "))
     }
+
+    /** User, 2026-12-14: a game replaced by a newer version showed twice; RomM keeps the old file's record as missing. */
+    @Test
+    fun aFileGoneFromTheServerIsMarkedMissing() {
+        val (page, _) = RomMApi.parseRoms(
+            """{"items":[{"id":303,"fs_name":"Mario Kart [v1].xci","platform_id":4,"missing_from_fs":true},
+                         {"id":332,"fs_name":"Mario Kart [v2].xci","platform_id":4,"missing_from_fs":false},
+                         {"id":333,"fs_name":"Older server.xci","platform_id":4}],"total":3}""",
+        )
+        assertEquals(listOf(true, false, false), page.map { it.missing })
+    }
 }

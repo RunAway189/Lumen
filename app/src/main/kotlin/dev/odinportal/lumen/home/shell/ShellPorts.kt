@@ -568,6 +568,9 @@ interface LibraryActions {
     /** The other folders read for ROMs beside the ROMs folder. */
     val extraRomsFolders: StateFlow<List<String>>
 
+    /** The folder Peanuts Native builds its Switch games in, or null when none is chosen. */
+    val peanutsFolder: StateFlow<String?>
+
     /** Lumen's library folder ([dev.odinportal.lumen.core.library.LibraryFolders]), or null before it's set up. */
     val libraryFolder: StateFlow<String?>
     suspend fun setFavourite(id: String, favourite: Boolean)
@@ -595,6 +598,8 @@ interface LibraryActions {
     suspend fun clearRomsFolder()
     suspend fun addRomsFolder(treeUri: String)
     suspend fun removeRomsFolder(treeUri: String)
+    suspend fun setPeanutsFolder(treeUri: String)
+    suspend fun clearPeanutsFolder()
 
     /** Keeps access to the picked library folder and gives every source without a folder its folder in it. */
     suspend fun setLibraryFolder(treeUri: String): LibraryFolderSetup
@@ -608,6 +613,9 @@ interface LibraryActions {
 
     /** An ES-DE ROMs folder on storage to open the ROMs picker at, or null. */
     suspend fun suggestedRomsFolder(): String?
+
+    /** Peanuts Native's folder on storage to open its picker at, or null. */
+    suspend fun suggestedPeanutsFolder(): String?
 
     /** Whether Lumen still holds read access to the folder [location] (lost with a reinstall or a revoked grant). */
     fun hasAccess(location: String): Boolean

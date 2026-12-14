@@ -328,6 +328,37 @@ class AndroidLibraryRepositoryTest {
         }
     }
 
+    /** User, 2026-12-14: compiling a Switch game and deleting its dump is the same game: nothing the player did is lost. */
+    @Test
+    fun aSwitchGameKeepsItsHistoryAndFavouriteWhenItsFileChanges() = runBlocking {
+        val roms = FakeSource(GameSource.EMULATION)
+        fun game(id: String, documentId: String) = discovered(id, "Mario Kart 8", GameSource.EMULATION)
+            .copy(launchExtras = mapOf(Emulation.EXTRA_SYSTEM to "switch", Emulation.EXTRA_DOCUMENT_ID to documentId))
+        val dump = game("rom:dump", "card:ROMs/switch/Mario Kart 8 [0100152000022000].nsp")
+        val compiled = game("rom:compiled", "card:Peanuts Native/0100152000022000/Mario Kart 8.nup")
+        val other = game("rom:other", "card:ROMs/switch/Other [0100000000010000].nsp")
+        roms.games = listOf(dump, other)
+        val repo = repository(listOf(roms))
+        repo.refresh()
+        repo.setFavourite("rom:dump", true)
+        repo.setCustomTitle("rom:dump", "MK8")
+        db.sessionDao().insert(SessionEntity(0, "rom:dump", "pkg", 1_000, 61_000, "EMULATION", null))
+
+        roms.games = listOf(compiled, other)
+        repo.refresh()
+
+        fun List<GameEntry>.has(id: String) = any { it.id == id && it.totalPlayMillis == 60_000L && it.isFavourite && it.title == "MK8" }
+        val games = withTimeout(5_000) { repo.games.first { it.has("rom:compiled") } }
+        assertEquals(0L, games.first { it.id == "rom:other" }.totalPlayMillis)
+        assertFalse(games.first { it.id == "rom:other" }.isFavourite)
+
+        // the compiled game deleted and the dump back: it all goes back with it
+        roms.games = listOf(dump, other)
+        repo.refresh()
+        withTimeout(5_000) { repo.games.first { it.has("rom:dump") } }
+        Unit
+    }
+
     private fun repository(sources: List<LibrarySource> = listOf(native, gameNative)) = AndroidLibraryRepository(
         context = RuntimeEnvironment.getApplication(),
         database = db,

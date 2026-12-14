@@ -1,6 +1,8 @@
 package dev.odinportal.lumen.core.library
 
 import android.net.Uri
+import dev.odinportal.lumen.core.romm.RomMApi
+import dev.odinportal.lumen.core.romm.RomMRom
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -87,5 +89,48 @@ class NativeSwitchTest {
 
         assertEquals("dev.bananative.android/dev.bananative.android.Launch", intent.component!!.flattenToString())
         assertEquals("/storage/emulated/0/ROMs/switch/game.nup", intent.getStringExtra("game"))
+    }
+
+    /** User, 2026-12-14: one game has the same title ID in every version, on the server, dumped or compiled. */
+    @Test
+    fun aSwitchGamesTitleIdIsInItsNameOrItsFolders() {
+        assertEquals("0100152000022000", Emulation.switchTitleId("Mario Kart 8 Deluxe [0100152000022000] [v1507328] (1G+1U+1D).xci"))
+        assertEquals("01009D901BC56000", Emulation.switchTitleId("75D7-DC5F:ROMs/switch/Donkey Kong [01009d901bc56000][v0].nsp"))
+        assertEquals("0100152000022000", Emulation.switchTitleId("75D7-DC5F:Peanuts Native/0100152000022000/Mario Kart 8 Deluxe.nup"))
+        assertEquals(null, Emulation.switchTitleId("primary:ROMs/switch/Mario Kart 8 Deluxe.nup"))
+        assertEquals("another console's file", null, Emulation.switchTitleId(mapOf(Emulation.EXTRA_SYSTEM to "gba", Emulation.EXTRA_DOCUMENT_ID to "x:gba/A [0100152000022000].gba")))
+    }
+
+    private fun file(documentId: String, vararg installed: String) =
+        EmulationSource.entry(switch, documentId, documentId.substringAfterLast('/'), "content://x", EmulatorChoices()) { it in installed }
+
+    private fun onServer(id: Int, fileName: String) =
+        RomMApi.entry("abcd", RomMRom(id, "Game $id", fileName, 1, 1, false, null), switch, "http://romm.local")
+
+    /** User, 2026-12-14: games compiled in Peanuts showed as missing, and Play downloaded their dump from RomM again. */
+    @Test
+    fun aCompiledGameStandsForItsDumpAndTheServersCopy() {
+        val peanuts = Emulation.PEANUTS_NATIVE
+        val compiled = file("card:Peanuts Native/0100152000022000/Mario Kart 8 Deluxe.nup", peanuts)
+        val dump = file("card:ROMs/switch/Mario Kart 8 Deluxe [0100152000022000][v0].nsp", peanuts)
+        val other = file("card:ROMs/switch/Other [0100000000010000].nsp", peanuts)
+        val games = listOf(compiled, dump, other, onServer(1, "Mario Kart 8 Deluxe [0100152000022000] [v1507328].xci"), onServer(2, "Wonder [010015100B514000].xci"))
+
+        val kept = EmulationSource.oncePerSwitchTitle(games, EmulationSource.compiledTitles(games))
+
+        assertEquals(listOf(compiled.id, other.id, "romm:abcd:2"), kept.map { it.id })
+        assertEquals(InstallState.INSTALLED, kept.first().installState)
+        assertEquals(peanuts, kept.first().packageName)
+    }
+
+    @Test
+    fun aCompiledGameHidesNothingWithoutItsAppAndLeavesEdensDump() {
+        val compiled = "card:Peanuts Native/0100152000022000/Mario Kart 8 Deluxe.nup"
+        val dump = "card:ROMs/switch/Mario Kart 8 Deluxe [0100152000022000].xci"
+        fun kept(vararg apps: String) = listOf(file(compiled, *apps), file(dump, *apps), onServer(1, "Mario Kart 8 Deluxe [0100152000022000].xci"))
+            .let { EmulationSource.oncePerSwitchTitle(it, EmulationSource.compiledTitles(it)).size }
+        assertEquals("Peanuts was uninstalled", 3, kept())
+        assertEquals("Eden plays the dump", 2, kept(Emulation.PEANUTS_NATIVE, "dev.eden.eden_emulator"))
+        assertEquals(1, kept(Emulation.PEANUTS_NATIVE))
     }
 }

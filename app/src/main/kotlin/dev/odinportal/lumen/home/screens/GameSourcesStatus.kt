@@ -51,6 +51,8 @@ data class StoredFolders(
     val droidDeck: String?,
     val roms: String?,
     val extraRoms: List<String> = emptyList(),
+    /** Where Peanuts Native builds its games. */
+    val peanuts: String? = null,
 )
 
 /**
@@ -67,12 +69,14 @@ data class GameSourcesStatus(
     val roms: RomsState,
     /** Each of [StoredFolders.extraRoms], in order. */
     val extraRoms: List<RomsState> = emptyList(),
+    /** Peanuts Native's folder; null when the app isn't installed and no folder is set. */
+    val peanuts: RomsState? = null,
 ) {
     val needsAttention: Boolean
         get() = (accessNeeded && !accessAllowed) ||
             // GameNative's folder is optional: only a lost one needs the player
             gameNative == ExportState.AccessLost || (droidDeck != null && droidDeck !is ExportState.Connected) ||
-            roms == RomsState.AccessLost || RomsState.AccessLost in extraRoms
+            roms == RomsState.AccessLost || RomsState.AccessLost in extraRoms || peanuts == RomsState.AccessLost
 
     /**
      * The Settings row's status: "Set up" until a source is connected (or when access is lost), else the one connected source and its games
@@ -90,7 +94,7 @@ data class GameSourcesStatus(
                     else -> null
                 },
                 (droidDeck as? ExportState.Connected)?.let { "DroidDeck" to it.games },
-                (listOf(roms) + extraRoms).filterIsInstance<RomsState.Connected>().takeIf { it.isNotEmpty() }?.let { found -> "ROMs" to found.sumOf { it.games } },
+                (listOf(roms) + extraRoms + listOfNotNull(peanuts)).filterIsInstance<RomsState.Connected>().takeIf { it.isNotEmpty() }?.let { found -> "ROMs" to found.sumOf { it.games } },
             )
             return when (connected.size) {
                 0 -> SET_UP
@@ -132,6 +136,8 @@ fun gameSourcesStatus(
     romsFound: String?,
     steamSignedIn: Boolean,
     droidDeckProblem: String? = null,
+    peanutsInstalled: Boolean = false,
+    peanutsFound: String? = null,
 ): GameSourcesStatus {
     fun readable(folder: String?) = folder != null && hasAccess(folder)
     fun export(source: GameSource, folder: String?): ExportState? {
@@ -161,12 +167,19 @@ fun gameSourcesStatus(
     }
     val allRoms = games.filter { it.source == GameSource.EMULATION }
     // a ROM found in another folder counts there (its document is addressed through that folder's tree)
-    val byExtra = folders.extraRoms.associateWith { folder -> allRoms.filter { it.launchExtras[Emulation.EXTRA_DOCUMENT_URI]?.startsWith("$folder/document/") == true } }
+    fun foundIn(folder: String) = allRoms.filter { it.launchExtras[Emulation.EXTRA_DOCUMENT_URI]?.startsWith("$folder/document/") == true }
+    val byExtra = folders.extraRoms.associateWith(::foundIn)
+    val peanutsGames = folders.peanuts?.let(::foundIn).orEmpty()
+    val peanuts = when {
+        folders.peanuts == null -> if (!peanutsInstalled) null else peanutsFound?.let(RomsState::Found) ?: RomsState.NotSet
+        !hasAccess(folders.peanuts) -> RomsState.AccessLost
+        else -> romsIn(folders.peanuts, peanutsGames)
+    }
     val extraRoms = folders.extraRoms.map { folder -> if (!hasAccess(folder)) RomsState.AccessLost else romsIn(folder, byExtra.getValue(folder)) }
     val roms = when {
         folders.roms == null -> romsFound?.let(RomsState::Found) ?: RomsState.NotSet
         !hasAccess(folders.roms) -> RomsState.AccessLost
-        else -> romsIn(folders.roms, allRoms - byExtra.values.flatten().toSet())
+        else -> romsIn(folders.roms, allRoms - byExtra.values.flatten().toSet() - peanutsGames.toSet())
     }
     val exportApps = listOfNotNull(gameNative, droidDeck).filter { it !is ExportState.Automatic }
     // a library folder, or (folders chosen one by one before it existed) every export app's folder readable
@@ -180,6 +193,7 @@ fun gameSourcesStatus(
         droidDeck = droidDeck,
         roms = roms,
         extraRoms = extraRoms,
+        peanuts = peanuts,
     )
 }
 

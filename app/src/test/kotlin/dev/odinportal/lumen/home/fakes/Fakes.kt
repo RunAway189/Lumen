@@ -81,6 +81,16 @@ class FakeLibraryRepository(initial: List<GameEntry>) : LibraryRepository, Libra
     override val romsFolder: StateFlow<String?> = roms
     val extraRoms = MutableStateFlow<List<String>>(emptyList())
     override val extraRomsFolders: StateFlow<List<String>> = extraRoms
+    val peanuts = MutableStateFlow<String?>(null)
+    override val peanutsFolder: StateFlow<String?> = peanuts
+    var suggestedPeanuts: String? = null
+    override suspend fun setPeanutsFolder(treeUri: String) {
+        peanuts.value = treeUri
+    }
+    override suspend fun clearPeanutsFolder() {
+        peanuts.value = null
+    }
+    override suspend fun suggestedPeanutsFolder(): String? = suggestedPeanuts
     var refreshCount = 0
         private set
 

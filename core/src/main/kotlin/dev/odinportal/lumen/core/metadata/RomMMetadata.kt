@@ -35,6 +35,9 @@ interface RomMMetadata {
     /** The game RomM knows as [romId]; null when it doesn't any more. */
     suspend fun byId(romId: Int): RomMGameInfo?
 
+    /** The Switch game with the title ID [titleId], whatever its file is called; null when the server has none. */
+    suspend fun bySwitchTitle(titleId: String): RomMGameInfo? = null
+
     /** Whether [url] is one of the server's pictures, fetched with [fetch] rather than Lumen's own network rules. */
     fun owns(url: String): Boolean
 

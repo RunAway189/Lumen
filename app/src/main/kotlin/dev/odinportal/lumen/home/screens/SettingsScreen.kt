@@ -446,6 +446,7 @@ fun SettingsScreen(controller: ShellController, entry: BackStackEntry) {
 
     val romsFolder by deps.libraryActions.romsFolder.collectAsStateWithLifecycle()
     val extraRomsFolders by deps.libraryActions.extraRomsFolders.collectAsStateWithLifecycle()
+    val peanutsFolder by deps.libraryActions.peanutsFolder.collectAsStateWithLifecycle()
     val libraryGames by deps.library.games.collectAsStateWithLifecycle()
     var installedSources by remember { mutableStateOf(deps.sourceApps.installedSources()) }
     var sourceChecks by remember { mutableIntStateOf(0) }
@@ -453,7 +454,7 @@ fun SettingsScreen(controller: ShellController, entry: BackStackEntry) {
         installedSources = deps.sourceApps.installedSources()
         sourceChecks++
     }
-    val storedFolders = StoredFolders(libraryFolder, folder, droidDeckFolder, romsFolder, extraRomsFolders)
+    val storedFolders = StoredFolders(libraryFolder, folder, droidDeckFolder, romsFolder, extraRomsFolders, peanutsFolder)
     val lastRefresh by deps.libraryActions.lastRefresh.collectAsStateWithLifecycle()
     val signedInToSteam = steamAccount is SteamAccountState.SignedIn
     val sourcesStatus = remember(installedSources, storedFolders, libraryGames, hiddenGames, sourceChecks, signedInToSteam, lastRefresh) {

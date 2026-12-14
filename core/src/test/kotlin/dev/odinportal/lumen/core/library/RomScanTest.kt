@@ -61,4 +61,18 @@ class RomScanTest {
             scan("primary:ROMs", tree),
         )
     }
+
+    /** Peanuts Native's own folder: a folder per title ID, with its work files beside the game; whatever it is called. */
+    @Test
+    fun peanutsNativesFolderHoldsOneGamePerTitleIdFolder() {
+        for (root in listOf("card:Peanuts Native", "card:Builds")) {
+            val game = "$root/0100152000022000"
+            val tree = mapOf(
+                root to listOf(dir(game)),
+                game to listOf(file("$game/Mario Kart 8 Deluxe.nup"), dir("$game/pack"), dir("$game/0100152000022000-work")),
+                "$game/pack" to listOf(file("$game/pack/game.tsv")),
+            )
+            assertEquals(root, listOf("switch" to "Mario Kart 8 Deluxe.nup"), scan(root, tree))
+        }
+    }
 }
