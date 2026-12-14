@@ -1,5 +1,6 @@
 package dev.odinportal.lumen.home.screens
 
+import dev.odinportal.lumen.home.ui.STOP_DOWNLOAD
 import dev.odinportal.lumen.home.ui.StripFit
 import dev.odinportal.lumen.core.library.Emulation
 import dev.odinportal.lumen.home.theme.forLogoFallback
@@ -184,7 +185,7 @@ fun DetailsScreen(controller: ShellController, entry: BackStackEntry, gameId: St
             right = (if (game != null && achievements != null) listOf(Hint(InputAction.ALT, "Achievements")) else emptyList()) + when {
                 game == null -> emptyList()
                 key == null || key == DetailsKeys.PLAY ->
-                    listOf(Hint(InputAction.CONFIRM, game?.entry?.takeIf { !controller.isRunning(it) }?.let { if (it.hostOffline) PC_OFFLINE else if (it.installState == dev.odinportal.lumen.core.library.InstallState.NOT_INSTALLED) "Install" else null } ?: "Play"))
+                    listOf(Hint(InputAction.CONFIRM, game?.entry?.takeIf { !controller.isRunning(it) }?.let { if (it.hostOffline) PC_OFFLINE else if (it.installState == dev.odinportal.lumen.core.library.InstallState.NOT_INSTALLED) { if (controller.downloadLabel(it) != null) STOP_DOWNLOAD else "Install" } else null } ?: "Play"))
                 key.startsWith("details:media:") -> listOf(Hint(InputAction.CONFIRM, "View"))
                 else -> listOf(Hint(InputAction.CONFIRM, "Select"))
             },
@@ -254,13 +255,14 @@ fun DetailsScreen(controller: ShellController, entry: BackStackEntry, gameId: St
                                 label = when {
                                     controller.isRunning(shown.entry) -> "Resume"
                                     shown.entry.hostOffline -> PC_OFFLINE
-                                    shown.entry.installState == dev.odinportal.lumen.core.library.InstallState.NOT_INSTALLED -> "Install"
+                                    shown.entry.installState == dev.odinportal.lumen.core.library.InstallState.NOT_INSTALLED -> controller.downloadLabel(shown.entry) ?: "Install"
                                     else -> "Play"
                                 },
                                 focus = focus,
                                 key = DetailsKeys.PLAY,
                                 onActivate = { controller.launch(shown.entry) },
                                 minWidthSu = 200f,
+                                download = controller.downloadProgress(shown.id),
                             )
                             // Selene's GameDetails: Play and Game options (favourite and hidden live there)
                             ActionPill(

@@ -92,6 +92,33 @@ class IssueFixesTest {
         assertEquals(listOf("g1"), shell.launcher.launched.map { it.id })
     }
 
+    /** A Switch game as a dump and compiled (user, 2026-12-14): Play asks which app, in its own tab too; with one left it starts. */
+    @Test
+    fun aSwitchGameInTwoFormatsAsksWhichAppUntilOneIsDeleted() = runTest {
+        fun switch(index: Int, app: String, document: String) = fakeGame(index, GameSource.EMULATION).copy(
+            title = "Mario Kart 8 Deluxe",
+            packageName = app,
+            installState = InstallState.INSTALLED,
+            launchExtras = mapOf("system" to "switch", "document_id" to document),
+        )
+        val dump = switch(1, "dev.eden.eden_emulator", "SD:ROMs/switch/Mario Kart 8 Deluxe [0100152000022000].xci")
+        val compiled = switch(2, "dev.nxnative.android.peanuts", "SD:Peanuts Native/0100152000022000/Mario Kart 8 Deluxe.nup")
+        for (tab in listOf("ALL", "EMULATION")) {
+            val (shell, controller) = shell(listOf(dump, compiled))
+            shell.deps.preferences.setLastHomeTab(tab)
+            controller.launch(compiled)
+            runCurrent()
+            assertEquals(tab, Destination.GameOptions("g2", playOn = true), controller.navigator.current.destination)
+            assertTrue(shell.launcher.launched.isEmpty())
+        }
+        for (left in listOf(dump, compiled)) {
+            val (shell, controller) = shell(listOf(left))
+            controller.launch(left)
+            runCurrent()
+            assertEquals(listOf(left.id), shell.launcher.launched.map { it.id })
+        }
+    }
+
     @Test
     fun chosenFromThatListACopyStartsWithoutAskingAgain() = runTest {
         val (shell, controller) = shell(copies())

@@ -1312,13 +1312,13 @@ class SteamMetadataRepository(
      */
     private suspend fun adoptSwitchMetadata(games: List<GameEntry>) {
         val bare = games.filter { game ->
-            game.id != inFlight && Emulation.switchTitleId(game.launchExtras) != null &&
+            game.id != inFlight && Emulation.switchGameKey(game.launchExtras) != null &&
                 metadataDao.get(game.id).let { it == null || (it.status != MetadataStatus.OK) }
         }
         if (bare.isEmpty()) return
-        val byTitle = gameDao.emulationRows().groupBy { Emulation.switchTitleId(it.launchExtras) }
+        val byTitle = gameDao.emulationRows().groupBy { Emulation.switchGameKey(it.launchExtras) }
         for (game in bare) {
-            val others = byTitle[Emulation.switchTitleId(game.launchExtras)].orEmpty().map { it.id }.filter { it != game.id }
+            val others = byTitle[Emulation.switchGameKey(game.launchExtras)].orEmpty().map { it.id }.filter { it != game.id }
             others.firstOrNull { userFiles.uris(it).isNotEmpty() }?.let { copyUserArt(it, game.id) }
             val rows = others.mapNotNull { metadataDao.get(it) }
                 .filter { it.status == MetadataStatus.OK && !it.artEvicted }
@@ -1445,7 +1445,7 @@ class SteamMetadataRepository(
                     ?: return@optional null
                 // a compiled Switch game's file has another name than the dump on the server
                 server.find(system, file)
-                    ?: Emulation.switchTitleId(game.launchExtras)?.let { server.bySwitchTitle(it) }
+                    ?: Emulation.switchGameKey(game.launchExtras)?.let { server.bySwitchTitle(it) }
             }
         } ?: return null
         return Match(MetadataProviders.ROMM, info.romId.toString(), info.name, byTitle = false, igdbId = info.igdbId)

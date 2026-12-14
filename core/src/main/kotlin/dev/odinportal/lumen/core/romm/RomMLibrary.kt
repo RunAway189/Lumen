@@ -9,7 +9,12 @@ import dev.odinportal.lumen.core.library.Emulation
 import dev.odinportal.lumen.core.library.SafLocation
 import dev.odinportal.lumen.core.metadata.RomMGameInfo
 import dev.odinportal.lumen.core.metadata.RomMMetadata
+import java.io.IOException
+import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,8 +22,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.IOException
-import java.security.MessageDigest
 
 /** What Settings shows of the RomM server, and the download on the way. */
 data class RomMState(
@@ -138,7 +141,7 @@ class RomMLibrary(
         all.forEach { (system, roms) ->
             // a record whose file is gone still describes a ROM on this device, after the files that are there
             roms.sortedBy { it.missing }.forEach { rom ->
-                if (system.id == Emulation.SWITCH) Emulation.switchTitleId(rom.fileName)?.let { bySwitchTitle.putIfAbsent(it, rom) }
+                Emulation.switchGameKey(system.id, rom.fileName)?.let { bySwitchTitle.putIfAbsent(it, rom) }
                 byFile.putIfAbsent(fileKey(system.id, rom.fileName), rom)
                 byId[rom.id] = rom
             }
@@ -177,9 +180,9 @@ class RomMLibrary(
         return idx.byId[romId]?.let { info(idx.address, it) }
     }
 
-    override suspend fun bySwitchTitle(titleId: String): RomMGameInfo? {
+    override suspend fun bySwitchTitle(key: String): RomMGameInfo? {
         val idx = freshIndex() ?: return null
-        return idx.bySwitchTitle[titleId]?.let { info(idx.address, it) }
+        return idx.bySwitchTitle[key]?.let { info(idx.address, it) }
     }
 
     override suspend fun address(): String? = current()?.address
@@ -219,6 +222,7 @@ class RomMLibrary(
     /**
      * Downloads [title] (RomM [romId], file [fileName], [systemId]) into the ROMs folder [romsTree]: into its folder for
      * the system (made when there is none), as a partial file renamed when complete. Null when it's there, else why not.
+     * Cancelled, it stops at the next block read and the partial file goes.
      */
     suspend fun download(romId: Int, fileName: String, sizeBytes: Long, systemId: String, title: String, romsTree: String?): String? =
         withContext(Dispatchers.IO) {
@@ -230,6 +234,7 @@ class RomMLibrary(
             val rootId = SafLocation.documentId(tree)
             val partialName = "$fileName.part"
             var partial: Uri? = null
+            val job = currentCoroutineContext()[Job]
             mutable.update { it.copy(downloading = title, progress = 0f) }
             try {
                 val folderId = childFolder(treeUri, rootId, system.folders.first())
@@ -250,6 +255,7 @@ class RomMLibrary(
                         while (true) {
                             val n = body.read(buffer)
                             if (n < 0) break
+                            job?.ensureActive()
                             out.write(buffer, 0, n)
                             done += n
                             if (total > 0) {

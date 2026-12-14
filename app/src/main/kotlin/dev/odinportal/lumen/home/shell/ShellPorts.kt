@@ -278,6 +278,9 @@ interface GameProcesses {
      */
     suspend fun runState(packageName: String): PackageRunState? = null
 
+    /** Whether [packageName] was last seen on its main screen (an emulator's game list); false when Lumen can't tell. */
+    suspend fun onMainScreen(packageName: String): Boolean = false
+
     /** The id of [packageName]'s open task, read by a privileged backend; null when none or no backend can read it. */
     suspend fun taskId(packageName: String): Int? = null
 

@@ -3,8 +3,10 @@ package dev.odinportal.lumen.home.screens
 import dev.odinportal.lumen.core.library.GameSource
 import dev.odinportal.lumen.home.shell.tapAction
 import dev.odinportal.lumen.home.ui.DownloadBadge
+import dev.odinportal.lumen.home.ui.DownloadBar
 import dev.odinportal.lumen.home.ui.RunningGameActions
 import dev.odinportal.lumen.home.ui.StatRow
+import dev.odinportal.lumen.home.ui.SwitchPlayerBadge
 import dev.odinportal.lumen.home.ui.LocalChrome
 import dev.odinportal.lumen.home.ui.ButtonGlyph
 import dev.odinportal.lumen.home.ui.ArtImage
@@ -437,6 +439,8 @@ private fun LibraryTile(
                     .graphicsLayer { alpha = 1f - progress },
             )
         }
+        DownloadBar(game, Modifier.align(Alignment.BottomCenter))
+        SwitchPlayerBadge(game, Modifier.align(Alignment.BottomEnd).padding(TILE_BADGE_INSET_SU.su).graphicsLayer { alpha = 1f - progress })
         if ((focused && names != LibraryTileNames.OFF) || captionShown) {
             Column(
                 Modifier

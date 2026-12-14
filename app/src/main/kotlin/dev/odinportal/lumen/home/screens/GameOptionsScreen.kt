@@ -1,5 +1,6 @@
 package dev.odinportal.lumen.home.screens
 
+import dev.odinportal.lumen.home.ui.STOP_DOWNLOAD
 import dev.odinportal.lumen.home.ui.label
 import dev.odinportal.lumen.core.library.PcRunners
 import dev.odinportal.lumen.home.shell.LocalInputDispatch
@@ -408,7 +409,12 @@ private fun gameOptions(controller: ShellController, game: GameEntry, emulatorCh
         add(GameOption("Resume", null, LumenIcon.PLAY) { back(); controller.launch(game, askSource = false) })
         add(GameOption("Close game", "Unsaved progress is lost.", LumenIcon.CLOSE) { back(); controller.closeGame(game) })
     } else if (game.installState == InstallState.NOT_INSTALLED) {
-        add(GameOption("Install", "Opens ${game.source.label()} to install it.", LumenIcon.INSTALL) { back(); controller.launch(game, askSource = false) })
+        val percent = controller.downloadLabel(game)
+        if (percent != null) {
+            add(GameOption(STOP_DOWNLOAD, percent, LumenIcon.DOWNLOADING) { back(); controller.launch(game, askSource = false) })
+        } else {
+            add(GameOption("Install", "Opens ${game.source.label()} to install it.", LumenIcon.INSTALL) { back(); controller.launch(game, askSource = false) })
+        }
     } else {
         add(GameOption("Play", null, LumenIcon.PLAY) { back(); controller.launch(game, askSource = false) })
     }
@@ -766,7 +772,7 @@ private const val OPTIONS_FADE_SU = 64f
 private const val LOGO_HEIGHT_SU = 96f
 private const val LOGO_WIDTH_SU = 480f
 
-/** Play on: each source the game is in, the best place to play first; A starts that copy. */
+/** Play on: each source (a Switch game's emulator) the game is in, the best place to play first; A starts that copy. */
 private fun sourceOptions(controller: ShellController, game: GameEntry, library: List<GameEntry>): List<GameOption> =
     GameCopies.copiesOf(game, library).map { copy ->
         val note = when {
@@ -774,7 +780,7 @@ private fun sourceOptions(controller: ShellController, game: GameEntry, library:
             copy.hostOffline -> "PC is off"
             else -> null
         }
-        GameOption(PcRunners.runnerOf(copy)?.let(PcRunners::name) ?: copy.source.label(), note, LumenIcon.PLAY) {
+        GameOption(PcRunners.runnerOf(copy)?.let(PcRunners::name) ?: Emulation.switchPlayer(copy)?.let(Emulation::emulatorName) ?: copy.source.label(), note, LumenIcon.PLAY) {
             controller.navigator.back()
             controller.launch(copy, askSource = false)
         }

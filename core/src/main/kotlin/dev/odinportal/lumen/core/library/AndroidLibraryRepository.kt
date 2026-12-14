@@ -610,7 +610,7 @@ class AndroidLibraryRepository(
      * the same game by its title ID: what it left in its old row moves to the one now in the library, when there is just one.
      */
     private suspend fun carryOverSwitchGames() {
-        val byTitle = gameDao.emulationRows().groupBy { Emulation.switchTitleId(it.launchExtras) }
+        val byTitle = gameDao.emulationRows().groupBy { Emulation.switchGameKey(it.launchExtras) }
         for ((title, rows) in byTitle) {
             if (title == null || rows.size < 2) continue
             val current = rows.singleOrNull { it.installed } ?: continue

@@ -80,13 +80,15 @@ object Emulation {
     private val AZAHAR = EmulatorLaunch.Saf("org.azahar_emu.azahar", "org.citra.citra_emu.activities.EmulationActivity")
 
     // Switch games as native ports (android/FRONTENDS.md, peanuts/docs/LAUNCHERS.md): the exported `<package>.Launch` alias
-    // takes the `.nup` (or Peanuts' `.nutshell` entry) by its path in the extra `game`; Peanuts reads both, Banana only `.nup`
+    // takes the `.nup` (or Peanuts' `.nutshell` entry) by its path in the extra `game`.
+    // A dump (.nsp, .xci) is first imported and compiled in the app itself: it doesn't start from here (user, 2026-12-14)
     const val PEANUTS_NATIVE = "dev.nxnative.android.peanuts"
-    private const val BANANA_NATIVE = "dev.bananative.android"
-    private val NATIVE_SWITCH = listOf(
-        EmulatorLaunch.Path(PEANUTS_NATIVE, "$PEANUTS_NATIVE.Launch", "game", setOf("nup", "nutshell", "nsp")),
-        EmulatorLaunch.Path(BANANA_NATIVE, "$BANANA_NATIVE.Launch", "game", setOf("nup", "nsp")),
-    )
+    private val PEANUTS = EmulatorLaunch.Path(PEANUTS_NATIVE, "$PEANUTS_NATIVE.Launch", "game", setOf("nup", "nutshell"))
+
+    // Banana Native is for Switch 2 games only (0.3.54's games all have a Switch 2 title ID, `0400...`, or are Switch 2
+    // Editions): a `.nup`, or the plain `.nsp` NSP Box makes; it can't read an .xci
+    const val BANANA_NATIVE = "dev.bananative.android"
+    private val BANANA = EmulatorLaunch.Path(BANANA_NATIVE, "$BANANA_NATIVE.Launch", "game", setOf("nup", "nsp"))
 
     // Eden, its legacy and nightly builds (ES-DE's EDEN and EDEN-NIGHTLY rules) and the Eden Duo fork (Eden's
     // docs/user/ThirdParty.md): the yuzu activity, given the game's document with the action ES-DE uses; they play dumps,
@@ -97,8 +99,10 @@ object Emulation {
     private const val EDEN_LEGACY_NIGHTLY = "dev.legacy.eden_emulator.nightly"
     private const val EDEN_DUO = "dev.igawa6.edenduo"
     private val SWITCH_DUMPS = setOf("nsp", "xci", "nsz", "xcz")
+    // The game alone in the app's task: with Eden's own screen open under it, closing the game left the player in Eden
+    // instead of back here (user, 2026-12-14).
     private val EDEN_FAMILY = listOf(EDEN, EDEN_NIGHTLY, EDEN_LEGACY, EDEN_LEGACY_NIGHTLY, EDEN_DUO).map {
-        EmulatorLaunch.Saf(it, "org.yuzu.yuzu_emu.activities.EmulationActivity", "android.nfc.action.TECH_DISCOVERED", extensions = SWITCH_DUMPS)
+        EmulatorLaunch.Saf(it, "org.yuzu.yuzu_emu.activities.EmulationActivity", "android.nfc.action.TECH_DISCOVERED", clearTask = true, extensions = SWITCH_DUMPS)
     }
 
     // Kenji-NX (ES-DE's KENJI-NX rule): its own action, the ROM's document URI in `bootPath`
@@ -113,8 +117,9 @@ object Emulation {
         EmuSystem("gbc", "Game Boy Color", setOf("gbc"), setOf("gbc"), retroArch("gambatte"), setOf("gbc")),
         EmuSystem("gba", "Game Boy Advance", setOf("gba"), setOf("gba"), retroArch("mgba"), setOf("gba")),
         EmuSystem("nds", "Nintendo DS", setOf("nds"), setOf("nds"), listOf(MELONDS) + retroArch("melondsds"), setOf("nds")),
-        // a dump plays in Eden first, a native port's .nup only in Peanuts or Banana ([EmulatorLaunch.extensions])
-        EmuSystem("switch", "Nintendo Switch", setOf("switch", "nx", "nsw", "nintendoswitch", "banananative", "peanutsnative"), setOf("nup", "nutshell") + SWITCH_DUMPS, EDEN_FAMILY + KENJI + NATIVE_SWITCH, setOf("switch", "switch-2")),
+        // a dump plays in Eden first, a native port's .nup only in Peanuts ([EmulatorLaunch.extensions])
+        EmuSystem("switch", "Nintendo Switch", setOf("switch", "nx", "nsw", "nintendoswitch", "peanutsnative"), setOf("nup", "nutshell") + SWITCH_DUMPS, EDEN_FAMILY + KENJI + PEANUTS, setOf("switch")),
+        EmuSystem("switch2", "Nintendo Switch 2", setOf("switch2", "ns2", "nsw2", "nintendoswitch2", "banananative"), setOf("nup") + SWITCH_DUMPS, listOf(BANANA), setOf("switch-2")),
         EmuSystem("n3ds", "Nintendo 3DS", setOf("n3ds", "3ds"), setOf("3ds", "cci", "cxi", "3dsx", "app"), listOf(AZAHAR), setOf("3ds")),
         EmuSystem("gc", "GameCube", setOf("gc", "gamecube"), setOf("iso", "gcm", "gcz", "rvz", "ciso"), DOLPHIN, setOf("ngc")),
         EmuSystem("wii", "Wii", setOf("wii"), setOf("iso", "wbfs", "wad", "rvz"), DOLPHIN, setOf("wii")),
@@ -166,14 +171,22 @@ object Emulation {
     // types several kinds of file share (an archive, a disc image): a loose one says nothing about its system
     private val GENERIC_TYPES = setOf("zip", "7z", "gz", "bin", "iso", "img", "app", "m3u")
 
-    private val byOwnType: Map<String, EmuSystem> = systems.flatMap { s -> s.extensions.map { it to s } }
+    // (Switch 2's files have the Switch's types: the title ID tells them apart, [systemForFile])
+    private val byOwnType: Map<String, EmuSystem> = systems.filter { it.id != SWITCH_2 }.flatMap { s -> s.extensions.map { it to s } }
         .groupBy({ it.first }, { it.second })
         .filter { (type, owners) -> owners.size == 1 && type !in GENERIC_TYPES }
         .mapValues { it.value.single() }
 
     /** The system a file outside any system folder belongs to, by a type only that system has (`.nsp`, `.nup`, `.gba`), or null. */
     fun systemForFile(fileName: String): EmuSystem? =
-        if (fileName.startsWith('.')) null else byOwnType[fileName.substringAfterLast('.', "").lowercase()]
+        if (fileName.startsWith('.')) {
+            null
+        } else {
+            byOwnType[fileName.substringAfterLast('.', "").lowercase()]?.let { if (it.id == SWITCH) switchSystem(switchTitleId(fileName)) else it }
+        }
+
+    /** The console a Switch title ID belongs to: Switch 2's start with `04`; the Switch without one. */
+    fun switchSystem(titleId: String?): EmuSystem? = system(if (titleId?.startsWith("04") == true) SWITCH_2 else SWITCH)
 
     /** Whether [fileName] is a game file for [system] (`.m3u` playlists over the discs they list are kept, the discs too). */
     fun isGameFile(system: EmuSystem, fileName: String): Boolean =
@@ -224,13 +237,25 @@ object Emulation {
         val builds = setOf(EDEN_NIGHTLY, EDEN_LEGACY, EDEN_LEGACY_NIGHTLY)
         val names = emulatorsOf(system).filter { it.opens(fileName) && it.packageName !in builds }.map { emulatorName(it.packageName) }.distinct()
         val type = fileName?.substringAfterLast('.', "")?.lowercase()?.takeIf { it.isNotEmpty() }
+        // the console's one app doesn't open this type (Banana Native and an .xci)
+        val only = emulatorsOf(system).singleOrNull()
+        if (names.isEmpty() && type != null && only?.extensions != null) {
+            return "${emulatorName(only.packageName)} opens ${only.extensions.orEmpty().joinToString(" and ") { ".$it" }} files, not .$type."
+        }
         if (names.isEmpty()) return "No emulator Lumen knows opens ${type?.let { ".$it" } ?: "this"} files. Add one in Custom emulators."
         val apps = if (names.size == 1) names[0] else names.dropLast(1).joinToString(", ") + " or " + names.last()
         return "No emulator for ${system.name} is installed. Install $apps."
     }
 
     /** Whether [packageName] plays compiled Switch games (Peanuts and Banana Native), not only dumps. */
-    fun playsCompiledGames(packageName: String): Boolean = NATIVE_SWITCH.any { it.packageName == packageName }
+    fun playsCompiledGames(packageName: String): Boolean = packageName == PEANUTS_NATIVE || packageName == BANANA_NATIVE
+
+    /**
+     * Whether [packageName] plays games on a screen of their own, apart from its game list, that a launch starts afresh
+     * ([EmulatorLaunch.Saf.clearTask]): back on its list, no game is open in it.
+     */
+    fun hasOwnGameScreen(packageName: String): Boolean =
+        systems.any { system -> system.emulators.any { it is EmulatorLaunch.Saf && it.clearTask && it.packageName == packageName } }
 
     /** The emulator app's name for players: RetroArch, DuckStation... (its package when Lumen doesn't know it). */
     fun emulatorName(packageName: String): String = when {
@@ -312,12 +337,14 @@ object Emulation {
     }
 
     const val SWITCH = "switch"
+    const val SWITCH_2 = "switch2"
+    private val SWITCHES = setOf(SWITCH, SWITCH_2)
 
     /** The folder Peanuts Native builds its games in, at the top of a storage volume: a folder per title ID with the game's `.nup`. */
     const val PEANUTS_FOLDER = "Peanuts Native"
 
-    private val SWITCH_TITLE_ID = Regex("01[0-9A-Fa-f]{14}")
-    private val TAGGED_TITLE_ID = Regex("""\[(01[0-9A-Fa-f]{14})]""")
+    private val SWITCH_TITLE_ID = Regex("0[14][0-9A-Fa-f]{14}")
+    private val TAGGED_TITLE_ID = Regex("""\[(0[14][0-9A-Fa-f]{14})]""")
     private val COMPILED_TYPES = setOf("nup", "nutshell")
 
     /** Whether a folder is named after a Switch title ID (`0100152000022000`), as those of [PEANUTS_FOLDER] are. */
@@ -332,15 +359,31 @@ object Emulation {
         return path.substringBeforeLast('/', "").substringAfterLast('/').substringAfterLast(':').takeIf(::isSwitchTitleFolder)?.uppercase()
     }
 
-    /** The title ID of a library game from its launch data: a Switch file here, or one on the RomM server; else null. */
-    fun switchTitleId(launchExtras: Map<String, String>): String? {
-        if (launchExtras[EXTRA_SYSTEM] != SWITCH) return null
-        return (launchExtras[EXTRA_DOCUMENT_ID] ?: launchExtras[dev.odinportal.lumen.core.romm.RomMApi.EXTRA_FILE])?.let(::switchTitleId)
+    /**
+     * The same key for every version of a Switch or Switch 2 game, from its launch data (a file here, or one on the RomM
+     * server); null for any other. A Switch 2 Edition can carry the Switch game's title ID, so the console counts too.
+     */
+    fun switchGameKey(launchExtras: Map<String, String>): String? {
+        val system = launchExtras[EXTRA_SYSTEM]?.takeIf { it in SWITCHES } ?: return null
+        val file = launchExtras[EXTRA_DOCUMENT_ID] ?: launchExtras[dev.odinportal.lumen.core.romm.RomMApi.EXTRA_FILE]
+        return file?.let { switchGameKey(system, it) }
+    }
+
+    /** [switchGameKey] of the file at [path] in [systemId]'s games. */
+    fun switchGameKey(systemId: String, path: String): String? =
+        if (systemId in SWITCHES) switchTitleId(path)?.let { "$systemId:$it" } else null
+
+    /**
+     * The app a Switch game on this device plays in (Eden for a dump, Peanuts for a compiled game, Banana for Switch 2);
+     * null for any other game, one only on the RomM server, and one no installed app opens.
+     */
+    fun switchPlayer(game: GameEntry): String? = game.packageName.takeIf {
+        it.isNotEmpty() && game.source == GameSource.EMULATION && game.installState != InstallState.NOT_INSTALLED && game.launchExtras[EXTRA_SYSTEM] in SWITCHES
     }
 
     /** Whether a library game is a Switch game compiled for Peanuts or Banana Native, which plays without its dump. */
     fun isCompiledSwitchGame(launchExtras: Map<String, String>): Boolean =
-        launchExtras[EXTRA_SYSTEM] == SWITCH &&
+        launchExtras[EXTRA_SYSTEM] in SWITCHES &&
             fileNameOf(launchExtras[EXTRA_DOCUMENT_ID])?.substringAfterLast('.', "")?.lowercase() in COMPILED_TYPES
 
     /** The title ID in a Peanuts frontend entry's name (`Game [0100F43008C44000].nutshell`), or null. */
@@ -471,11 +514,11 @@ class EmulationSource(
     companion object {
         private const val LABEL = "ROMs"
 
-        /** The Switch games compiled on this device that an installed app plays: title ID to the entry that stands for it. */
+        /** The Switch games compiled on this device that an installed app plays: [Emulation.switchGameKey] to the entry that stands for it. */
         internal fun compiledTitles(games: List<DiscoveredGame>): Map<String, String> = buildMap {
             for (game in games) {
                 if (game.installState != InstallState.INSTALLED || !Emulation.isCompiledSwitchGame(game.launchExtras)) continue
-                Emulation.switchTitleId(game.launchExtras)?.let { putIfAbsent(it, game.id) }
+                Emulation.switchGameKey(game.launchExtras)?.let { putIfAbsent(it, game.id) }
             }
         }
 
@@ -486,7 +529,7 @@ class EmulationSource(
         internal fun oncePerSwitchTitle(games: List<DiscoveredGame>, compiled: Map<String, String>): List<DiscoveredGame> {
             if (compiled.isEmpty()) return games
             return games.filter { game ->
-                val kept = Emulation.switchTitleId(game.launchExtras)?.let(compiled::get) ?: return@filter true
+                val kept = Emulation.switchGameKey(game.launchExtras)?.let(compiled::get) ?: return@filter true
                 game.id == kept || (game.packageName.isNotEmpty() && !Emulation.playsCompiledGames(game.packageName))
             }
         }
@@ -505,7 +548,7 @@ class EmulationSource(
             return loose + top.filter { it.isDirectory }.flatMap { folder ->
                 // a folder per title ID: Peanuts Native's games, whatever the folder they are in is called
                 val system = Emulation.systemForFolder(folder.name)
-                    ?: Emulation.system(Emulation.SWITCH).takeIf { Emulation.isSwitchTitleFolder(folder.name) }
+                    ?: Emulation.switchSystem(folder.name).takeIf { Emulation.isSwitchTitleFolder(folder.name) }
                     ?: return@flatMap emptyList()
                 collect(children, folder.id, system, depth = 0).map { system to it }
             }

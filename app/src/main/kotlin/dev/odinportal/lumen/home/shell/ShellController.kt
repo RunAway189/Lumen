@@ -964,11 +964,11 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
 
     /**
      * Whether [game] can start from more than one source now (a copy installed, a PC that is on): then Play asks where. Not
-     * from a source's own tab: the player chose that source already.
+     * from a source's own tab: the player chose that source already (but a Switch game's copies are both in Emulators).
      */
     private fun hasSeveralPlaces(game: GameEntry): Boolean {
         val tab = dev.odinportal.lumen.home.screens.SourceTab.entries.firstOrNull { it.name == deps.preferences.lastHomeTab.value }
-        if (tab?.source != null && tab.source == game.source) return false
+        if (tab?.source != null && tab.source == game.source && tab.source != GameSource.EMULATION) return false
         return GameCopies.copiesOf(game, deps.library.games.value)
             .count { it.installState != InstallState.NOT_INSTALLED && !it.hostOffline && profiles.activeKids?.allows(it.id) != false } > 1
     }
@@ -1410,6 +1410,10 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
                 playAgain(game)
                 return@launch
             }
+            if (game.source == GameSource.EMULATION && backOnGameList(pkg)) {
+                if (runningGameId == game.id) playAgain(game, resume = false)
+                return@launch
+            }
             bringBack(game)
         }
     }
@@ -1456,7 +1460,7 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
      * Resume found the game gone (crashed, force-stopped, killed while paused): its session ends and it starts again behind
      * the loading screen. The resume intent is used, so a wrong guess only brings the game's task back, never reloads it.
      */
-    private fun playAgain(game: GameEntry) {
+    private fun playAgain(game: GameEntry, resume: Boolean = true) {
         val id = runningGameId
         runningGameId = null
         runningPackage = null
@@ -1464,7 +1468,7 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
             deps.gamePause.end()
             // ended before the launch opens the next session
             if (id != null) deps.sessionTracker.onGameEnded(id, deps.processes.now())
-            play(game, resume = true)
+            play(game, resume = resume)
         }
     }
 
@@ -1714,6 +1718,8 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
         deps.scope.launch {
             val open = withTimeoutOrNull(PRIVILEGED_LOOK_MILLIS) { deps.processes.runState(game.packageName) }
             if (open == null || !open.hasTask || !open.hasAppProcess) return@launch playFromLibrary(game, resumeIntent)
+            // open on its game list: a resume would put the game over that list, and closing it would end there, not here
+            if (backOnGameList(game.packageName)) return@launch playFromLibrary(game, resumeIntent = false)
             val last = deps.library.games.value
                 .filter { it.packageName == game.packageName && it.lastPlayedAtMillis != null }
                 .maxByOrNull { it.lastPlayedAtMillis ?: 0L }
@@ -1736,6 +1742,11 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
             )
         }
     }
+
+    /** Whether emulator [packageName] is open with no game in it, on its own game list, as far as Lumen can tell. */
+    private suspend fun backOnGameList(packageName: String): Boolean =
+        dev.odinportal.lumen.core.library.Emulation.hasOwnGameScreen(packageName) &&
+            withTimeoutOrNull(PRIVILEGED_LOOK_MILLIS) { deps.processes.onMainScreen(packageName) } == true
 
     private fun askToCloseForRunner(
         open: GameEntry,
@@ -2467,22 +2478,68 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
 
     private var rommDownload: Job? = null
 
+    /** The RomM game being downloaded and how far, in whole percent; null when none is. */
+    private var rommProgress by mutableStateOf<Pair<String, Int>?>(null)
+
+    /** What [game]'s Install button says while it downloads from RomM ("42%"); null when it isn't downloading. */
+    fun downloadLabel(game: GameEntry): String? = rommProgress?.takeIf { it.first == game.id }?.let { "${it.second}%" }
+
+    /** How far (0 to 1) the download of the game [id] from RomM is; null when it isn't downloading. */
+    fun downloadProgress(id: String): Float? = rommProgress?.takeIf { it.first == id }?.let { it.second / ALL_PERCENT.toFloat() }
+
     private fun downloadFromRomM(game: GameEntry) {
         if (rommDownload?.isActive == true) {
-            showNotice(deps.romm.state.value.downloading ?: "RomM", "Still downloading")
+            when {
+                rommProgress?.first != game.id -> showNotice(deps.romm.state.value.downloading ?: "RomM", "Still downloading")
+                // all there: only the library's scan is left
+                (rommProgress?.second ?: 0) < ALL_PERCENT -> askStopRomMDownload(game)
+            }
             return
         }
         showNotice(game.title, "Downloading", NoticeKind.DONE, art = tileArtOf(game))
+        rommProgress = game.id to 0
         rommDownload = deps.scope.launch {
-            val failure = deps.romm.download(game)
-            if (failure == null) {
-                sounds.play(UiSound.SUCCESS)
-                showNotice(game.title, "Downloaded", NoticeKind.DONE, art = tileArtOf(game))
-                refreshLibrary()
-            } else {
-                showNotice(game.title, "Couldn't download", art = tileArtOf(game))
+            val progress = launch {
+                deps.romm.state.collect { if (it.downloading != null) rommProgress = game.id to (it.progress * ALL_PERCENT).toInt() }
+            }
+            try {
+                val failure = deps.romm.download(game)
+                progress.cancel()
+                if (failure == null) {
+                    rommProgress = game.id to ALL_PERCENT
+                    sounds.play(UiSound.SUCCESS)
+                    showNotice(game.title, "Downloaded", NoticeKind.DONE, art = tileArtOf(game))
+                    refreshLibrary()
+                    // until the scan finds the file the game still says it isn't installed: no second download of it
+                    withTimeoutOrNull(FOUND_AFTER_DOWNLOAD_MILLIS) { deps.library.games.first { games -> games.none { it.id == game.id } } }
+                } else {
+                    showNotice("Couldn't download ${game.title}", failure, art = tileArtOf(game))
+                }
+            } finally {
+                progress.cancel()
+                rommProgress = null
             }
         }
+    }
+
+    private fun askStopRomMDownload(game: GameEntry) {
+        openDialog(
+            ShellDialog(
+                icon = LumenIcon.DOWNLOADING,
+                title = "Stop download?",
+                body = "What has been downloaded of ${game.title} is deleted.",
+                yesLabel = "Stop",
+                noLabel = "Keep running",
+                warning = false,
+                widthSu = ShellDialog.WIDTH,
+                onYes = {
+                    sounds.play(UiSound.CONFIRM)
+                    // not one started since the question was asked
+                    if (rommProgress?.first == game.id) rommDownload?.cancel()
+                },
+                onNo = { sounds.play(UiSound.BACK) },
+            ),
+        )
     }
 
     /** PULSE, which owns per-game CPU, GPU and fan profiles on the device. */
@@ -3169,6 +3226,10 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
         private const val PROVIDER_CARD_AFTER_DONE_MILLIS = 6_000L
         // GameNative's last progress before it goes back to "Connected" (it shows whole percents, throttled)
         private const val DOWNLOAD_DONE_PERCENT = 95
+        private const val ALL_PERCENT = 100
+
+        /** How long a downloaded game may take to be found by the library's scan. */
+        private const val FOUND_AFTER_DOWNLOAD_MILLIS = 60_000L
 
         const val GAME_ART_ABOUT = "Covers, backgrounds, logos and screenshots · a few MB per game"
 

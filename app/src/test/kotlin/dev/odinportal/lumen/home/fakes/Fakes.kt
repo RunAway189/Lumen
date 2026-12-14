@@ -822,6 +822,7 @@ class FakeShell(
     val gameNativeCompat: FakeGameNativeCompat = FakeGameNativeCompat(),
     val pcHosts: dev.odinportal.lumen.core.pchost.PcHosts = dev.odinportal.lumen.core.pchost.NoPcHosts,
     val gameNativeDetection: dev.odinportal.lumen.home.shell.GameNativeDetection = dev.odinportal.lumen.home.shell.NoGameNativeDetection,
+    romm: dev.odinportal.lumen.home.shell.RomMPort = dev.odinportal.lumen.home.shell.NoRomM,
 ) {
     val systemActions = FakeSystemActions()
     val library = FakeLibraryRepository(games)
@@ -877,6 +878,7 @@ class FakeShell(
         gameNativeCompat = gameNativeCompat,
         pcHosts = pcHosts,
         gameNativeDetection = gameNativeDetection,
+        romm = romm,
     )
 }
 
@@ -905,6 +907,11 @@ class FakeGameProcesses(var clock: Long = 1_000_000L) : dev.odinportal.lumen.hom
         runStateReads += packageName
         return runStates[packageName]
     }
+
+    /** The emulators last seen on their game list. */
+    val onMainScreen = mutableSetOf<String>()
+
+    override suspend fun onMainScreen(packageName: String): Boolean = packageName in onMainScreen
 
     /** Each package's open task as a privileged backend reads it; absent: none (or no backend). */
     val taskIds = mutableMapOf<String, Int>()
