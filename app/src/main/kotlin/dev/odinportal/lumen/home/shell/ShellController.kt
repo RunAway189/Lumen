@@ -2834,6 +2834,21 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
         }
     }
 
+    /** The folder Peanuts Native builds its games in; the picker opens on the one found on storage. */
+    fun pickPeanutsFolder() {
+        sounds.play(UiSound.CONFIRM)
+        deps.scope.launch {
+            val initial = deps.libraryActions.peanutsFolder.value?.let(::pickerStart)
+                ?: runCatching { deps.libraryActions.suggestedPeanutsFolder() }.getOrNull()
+            pickFolder(initial, sound = false) { treeUri -> deps.libraryActions.setPeanutsFolder(treeUri) }
+        }
+    }
+
+    fun clearPeanutsFolder() {
+        sounds.play(UiSound.CONFIRM)
+        runLibraryAction("Couldn't clear the folder") { deps.libraryActions.clearPeanutsFolder() }
+    }
+
     fun removeRomsFolder(treeUri: String) {
         sounds.play(UiSound.CONFIRM)
         runLibraryAction("Couldn't remove the folder") { deps.libraryActions.removeRomsFolder(treeUri) }

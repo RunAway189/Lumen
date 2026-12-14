@@ -111,6 +111,27 @@ interface GameDao {
     @Query("SELECT * FROM games WHERE source = 'MOONLIGHT' AND manual = 0 AND installed = 1")
     suspend fun installedMoonlightRows(): List<GameEntity>
 
+    /** Every ROM a scan ever found, in the library or not. */
+    @Query("SELECT * FROM games WHERE source = 'EMULATION' AND manual = 0")
+    suspend fun emulationRows(): List<GameEntity>
+
+    @Query("UPDATE sessions SET gameId = :to WHERE gameId = :from")
+    suspend fun moveSessions(from: String, to: String): Int
+
+    /** [from], no longer in the library, is the game [to] in another file: its play history, favourite and name go with it. */
+    @Transaction
+    suspend fun carryOver(from: GameEntity, to: GameEntity) {
+        moveSessions(from.id, to.id)
+        if (from.favourite) {
+            setFavourite(to.id, true)
+            setFavourite(from.id, false)
+        }
+        if (from.customTitle != null && to.customTitle == null) {
+            setCustomTitle(to.id, from.customTitle)
+            setCustomTitle(from.id, null)
+        }
+    }
+
     @Query("SELECT id FROM games WHERE id IN (:ids)")
     suspend fun existingIds(ids: List<String>): List<String>
 

@@ -12,6 +12,7 @@ import dev.odinportal.lumen.core.db.LumenDatabase
 import dev.odinportal.lumen.core.db.MetadataEntity
 import dev.odinportal.lumen.core.db.MetadataMatchEntity
 import dev.odinportal.lumen.core.db.MetadataStatus
+import dev.odinportal.lumen.core.library.Emulation
 import dev.odinportal.lumen.core.library.GameEntry
 import dev.odinportal.lumen.core.library.GameSource
 import dev.odinportal.lumen.core.library.InstallState
@@ -229,7 +230,13 @@ class SteamMetadataRepository(
             scope.launch {
                 val kinds = mediaDownloads.map { it?.takeIf(MediaDownloads::allowed)?.let { d -> Triple(d.gameArt, d.trailers, d.installedOnly) } }.distinctUntilChanged()
                 combine(library.games, kinds) { games, wanted -> games to wanted }
-                    .collect { (games, wanted) -> if (wanted != null) enqueueDue(games) }
+                    .collect { (games, wanted) ->
+                        withContext(ingestDispatcher) {
+                            runCatching { adoptSwitchMetadata(games) }
+                                .onFailure { if (it is CancellationException) throw it else LumenLog.w(TAG, "Switch details not carried over", it.message) }
+                        }
+                        if (wanted != null) enqueueDue(games)
+                    }
             }
         }
         scope.launch {
@@ -405,9 +412,9 @@ class SteamMetadataRepository(
         else -> pauseReason.value?.let { IngestState.Paused(it) }
     }
 
-    /** Bytes of downloaded and generated art on disk. */
+    /** Bytes of downloaded and generated art on disk, without Lumen's own marks (`.art-rules`...). */
     suspend fun artBytesOnDisk(): Long = withContext(Dispatchers.IO) {
-        artRoot.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        artRoot.walkTopDown().filter { it.isFile && !it.name.startsWith(".") }.sumOf { it.length() }
     }
 
     /**
@@ -417,6 +424,10 @@ class SteamMetadataRepository(
     suspend fun clearArt() {
         withContext(ingestDispatcher) {
             artRoot.listFiles()?.forEach { it.deleteRecursively() }
+            // what comes back follows the current rules: without their marks the next start fetched it all once more
+            artRoot.mkdirs()
+            File(artRoot, ART_RULES_FILE).writeText(ART_RULES.toString())
+            File(artRoot, TILES_FILE).writeText(TILES_VERSION)
             pendingFailures.clear()
             shownFirst.clear()
             for (row in metadataDao.getAll()) {
@@ -594,7 +605,7 @@ class SteamMetadataRepository(
         val done = runCatching { marker.readText().trim().toInt() }.getOrDefault(0)
         if (done >= ART_RULES) return
         // 4: tiles as a console store's (key art and logo), made again from the art already on the device
-        val tiles = File(artRoot, ".tiles")
+        val tiles = File(artRoot, TILES_FILE)
         if (done < 4 || tiles.takeIf { it.isFile }?.readText()?.trim() != TILES_VERSION) {
             rebuildTilesLocally()
             artRoot.mkdirs()
@@ -1291,11 +1302,48 @@ class SteamMetadataRepository(
         if (IngestPolicy.isDue(row, clock(), artWanted = true)) return false
         if (metadataDao.match(game.id)?.manual == true || metadataDao.match(siblingId)?.manual == true) return false
         if (squarePick(game.id) != squarePick(siblingId)) return false
+        return copyMetadata(row, game.id)
+    }
+
+    /**
+     * A Switch game whose file changed (compiled, downloaded from RomM, a newer version) is a new library entry, but the
+     * same game by its title ID: one without details yet takes those of its other entry, and the pictures the player chose,
+     * on the device, with nothing downloaded again. The other entry keeps its own, should that file come back.
+     */
+    private suspend fun adoptSwitchMetadata(games: List<GameEntry>) {
+        val bare = games.filter { game ->
+            game.id != inFlight && Emulation.switchTitleId(game.launchExtras) != null &&
+                metadataDao.get(game.id).let { it == null || (it.status != MetadataStatus.OK) }
+        }
+        if (bare.isEmpty()) return
+        val byTitle = gameDao.emulationRows().groupBy { Emulation.switchTitleId(it.launchExtras) }
+        for (game in bare) {
+            val others = byTitle[Emulation.switchTitleId(game.launchExtras)].orEmpty().map { it.id }.filter { it != game.id }
+            others.firstOrNull { userFiles.uris(it).isNotEmpty() }?.let { copyUserArt(it, game.id) }
+            val rows = others.mapNotNull { metadataDao.get(it) }
+                .filter { it.status == MetadataStatus.OK && !it.artEvicted }
+                .map { it to metadataDao.match(it.gameId) }
+                // the game the player matched by hand, then one with all its art, then the last one found
+                .sortedWith(compareByDescending<Pair<MetadataEntity, MetadataMatchEntity?>> { it.second?.manual == true }.thenByDescending { it.first.fetchedAtMillis }.thenByDescending { it.second?.updatedAt ?: 0L })
+            val from = rows.firstOrNull { (row, _) -> copyMetadata(row, game.id) }?.first ?: continue
+            saveSquarePick(game.id, squarePick(from.gameId))
+        }
+    }
+
+    private fun copyUserArt(fromId: String, toId: String) {
+        if (userFiles.uris(toId).isNotEmpty()) return
+        userFiles.dir(fromId).copyRecursively(userFiles.dir(toId), overwrite = true)
+        ArtKind.entries.forEach { kind -> userPick(fromId, kind).takeIf { it != 0 }?.let { savePick(toId, kind, it) } }
+        publishUserArt(toId)
+    }
+
+    /** [row]'s details, art files and match as [gameId]'s too; false when its files aren't all there. */
+    private suspend fun copyMetadata(row: MetadataEntity, gameId: String): Boolean {
         val files = MetadataMapping.artFiles(row)
         val from = files.firstOrNull()?.parentFile ?: return false
         if (files.any { it.parentFile != from || !it.isFile }) return false
         val stamp = clock().toString(36)
-        val gameDir = gameDir(game.id)
+        val gameDir = gameDir(gameId)
         val dir = File(gameDir, stamp)
         val copied = withContext(Dispatchers.IO) {
             try {
@@ -1313,10 +1361,10 @@ class SteamMetadataRepository(
         }
         fun movedList(json: String) = MetadataMapping.encodeStrings(MetadataMapping.decodeStrings(json).map { moved(it) ?: it })
         val trailers = MetadataMapping.decodeTrailers(row.trailersJson).map { it.copy(posterUri = moved(it.posterUri)) }
-        evictFor(game.id, row.artBytes)
+        evictFor(gameId, row.artBytes)
         metadataDao.upsert(
             row.copy(
-                gameId = game.id,
+                gameId = gameId,
                 coverUri = moved(row.coverUri),
                 squareUri = moved(row.squareUri),
                 heroUri = moved(row.heroUri),
@@ -1327,7 +1375,7 @@ class SteamMetadataRepository(
                 trailersJson = MetadataMapping.encodeTrailers(trailers),
             ),
         )
-        metadataDao.match(siblingId)?.let { metadataDao.upsertMatch(it.copy(gameId = game.id, updatedAt = clock())) }
+        metadataDao.match(row.gameId)?.let { metadataDao.upsertMatch(it.copy(gameId = gameId, updatedAt = clock())) }
         gameDir.listFiles()?.filter { it.name != stamp }?.forEach { it.deleteRecursively() }
         return true
     }
@@ -1395,7 +1443,9 @@ class SteamMetadataRepository(
                 val system = game.launchExtras[dev.odinportal.lumen.core.library.Emulation.EXTRA_SYSTEM] ?: return@optional null
                 val file = dev.odinportal.lumen.core.library.Emulation.fileNameOf(game.launchExtras[dev.odinportal.lumen.core.library.Emulation.EXTRA_DOCUMENT_ID])
                     ?: return@optional null
+                // a compiled Switch game's file has another name than the dump on the server
                 server.find(system, file)
+                    ?: Emulation.switchTitleId(game.launchExtras)?.let { server.bySwitchTitle(it) }
             }
         } ?: return null
         return Match(MetadataProviders.ROMM, info.romId.toString(), info.name, byTitle = false, igdbId = info.igdbId)
@@ -2022,6 +2072,7 @@ class SteamMetadataRepository(
 
         /** The tiles made on the device from art already there ([rebuildTilesLocally]): 3, Selene's (the cover filling the square). */
         private const val TILES_VERSION = "3"
+        private const val TILES_FILE = ".tiles"
         private const val ART_RULES_FILE = ".art-rules"
 
         fun userAgent(context: Context): String {

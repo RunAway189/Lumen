@@ -459,6 +459,9 @@ class AndroidLibraryActions(
     override val extraRomsFolders: StateFlow<List<String>> = settings.appPreferences
         .map { it.extraRomsTreeUris }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
+    override val peanutsFolder: StateFlow<String?> = settings.appPreferences
+        .map { it.peanutsTreeUri }
+        .stateIn(scope, SharingStarted.Eagerly, null)
     override val libraryFolder: StateFlow<String?> = settings.appPreferences
         .map { it.libraryTreeUri }
         .stateIn(scope, SharingStarted.Eagerly, null)
@@ -490,6 +493,10 @@ class AndroidLibraryActions(
 
     override suspend fun removeRomsFolder(treeUri: String) = repository.removeRomsFolder(treeUri)
 
+    override suspend fun setPeanutsFolder(treeUri: String) = repository.setPeanutsFolder(Uri.parse(treeUri))
+
+    override suspend fun clearPeanutsFolder() = repository.clearPeanutsFolder()
+
     override suspend fun setLibraryFolder(treeUri: String) = repository.setLibraryFolder(Uri.parse(treeUri))
 
     override suspend fun useLibraryFolder() = repository.useLibraryFolder()
@@ -499,6 +506,8 @@ class AndroidLibraryActions(
     override suspend fun suggestedLibraryFolder(): String = repository.suggestedLibraryFolder().toString()
 
     override suspend fun suggestedRomsFolder(): String? = repository.suggestedRomsFolder()?.toString()
+
+    override suspend fun suggestedPeanutsFolder(): String? = repository.suggestedPeanutsFolder()?.toString()
 
     override fun hasAccess(location: String): Boolean = repository.hasAccess(location)
 

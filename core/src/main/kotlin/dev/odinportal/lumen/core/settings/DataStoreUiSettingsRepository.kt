@@ -28,14 +28,16 @@ data class AppPreferences(
     val romsTreeUri: String? = null,
     /** More folders read for ROMs beside [romsTreeUri] (tree URIs, sorted). */
     val extraRomsTreeUris: List<String> = emptyList(),
+    /** Tree URI of the folder Peanuts Native builds its Switch games in, or null when none is chosen. */
+    val peanutsTreeUri: String? = null,
     /** Tree URI of Lumen's library folder (its gamenative, droiddeck and roms folders), or null before it's set up. */
     val libraryTreeUri: String? = null,
     val onboardingDone: Boolean = false,
     /** Folder grants Android still held were matched to the folders once ([dev.odinportal.lumen.core.library.LibraryFolders.adopt]). */
     val heldGrantsAdopted: Boolean = false,
 ) {
-    /** Every folder read for ROMs: the ROMs folder first, then the others. */
-    val romsTreeUris: List<String> get() = (listOfNotNull(romsTreeUri) + extraRomsTreeUris).distinct()
+    /** Every folder read for ROMs: the ROMs folder first, then the others and Peanuts Native's. */
+    val romsTreeUris: List<String> get() = (listOfNotNull(romsTreeUri) + extraRomsTreeUris + listOfNotNull(peanutsTreeUri)).distinct()
 }
 
 internal val Context.lumenPreferences: DataStore<Preferences> by preferencesDataStore(
@@ -91,6 +93,12 @@ class DataStoreUiSettingsRepository(private val context: Context) : UiSettingsRe
     suspend fun setRomsTreeUri(uri: String?) {
         store.edit { prefs ->
             if (uri == null) prefs.remove(Keys.ROMS_TREE_URI) else prefs[Keys.ROMS_TREE_URI] = uri
+        }
+    }
+
+    suspend fun setPeanutsTreeUri(uri: String?) {
+        store.edit { prefs ->
+            if (uri == null) prefs.remove(Keys.PEANUTS_TREE_URI) else prefs[Keys.PEANUTS_TREE_URI] = uri
         }
     }
 
@@ -241,6 +249,7 @@ class DataStoreUiSettingsRepository(private val context: Context) : UiSettingsRe
         wallpapersTreeUri = this[Keys.WALLPAPERS_TREE_URI],
         romsTreeUri = this[Keys.ROMS_TREE_URI],
         extraRomsTreeUris = this[Keys.EXTRA_ROMS_TREE_URIS].orEmpty().sorted(),
+        peanutsTreeUri = this[Keys.PEANUTS_TREE_URI],
         libraryTreeUri = this[Keys.LIBRARY_TREE_URI],
         onboardingDone = this[Keys.ONBOARDING_DONE] ?: false,
         heldGrantsAdopted = this[Keys.HELD_GRANTS_ADOPTED] ?: false,
@@ -345,6 +354,7 @@ class DataStoreUiSettingsRepository(private val context: Context) : UiSettingsRe
         val SHUFFLE_WALLPAPERS = booleanPreferencesKey("shuffle_wallpapers")
         val WALLPAPERS_TREE_URI = stringPreferencesKey("wallpapers_tree_uri")
         val ROMS_TREE_URI = stringPreferencesKey("roms_tree_uri")
+        val PEANUTS_TREE_URI = stringPreferencesKey("peanuts_tree_uri")
         val EXTRA_ROMS_TREE_URIS = stringSetPreferencesKey("extra_roms_tree_uris")
         val LIBRARY_TREE_URI = stringPreferencesKey("library_tree_uri")
         val HELD_GRANTS_ADOPTED = booleanPreferencesKey("held_grants_adopted")

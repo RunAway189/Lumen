@@ -113,6 +113,7 @@ fun OnboardingScreen(controller: ShellController, entry: BackStackEntry, firstRu
     val gameNativeFolder by deps.libraryActions.gameNativeFolder.collectAsStateWithLifecycle()
     val droidDeckFolder by deps.libraryActions.droidDeckFolder.collectAsStateWithLifecycle()
     val romsFolder by deps.libraryActions.romsFolder.collectAsStateWithLifecycle()
+    val peanutsFolder by deps.libraryActions.peanutsFolder.collectAsStateWithLifecycle()
     val games by deps.library.games.collectAsStateWithLifecycle()
     val hiddenGames by deps.libraryActions.hiddenGames.collectAsStateWithLifecycle()
     val lastRefresh by deps.libraryActions.lastRefresh.collectAsStateWithLifecycle()
@@ -130,13 +131,16 @@ fun OnboardingScreen(controller: ShellController, entry: BackStackEntry, firstRu
     // Lumen turned the service on itself (Shizuku) while the screen is up
     val serviceChecks by controller.loadingScreenChecks.collectAsStateWithLifecycle()
     LaunchedEffect(serviceChecks) { loadingScreenOn = deps.launchCover.isTurnedOn() }
-    val folders = StoredFolders(libraryFolder, gameNativeFolder, droidDeckFolder, romsFolder)
+    val folders = StoredFolders(libraryFolder, gameNativeFolder, droidDeckFolder, romsFolder, peanuts = peanutsFolder)
+    val peanutsInstalled = remember(resumes) { deps.libraryActions.peanutsInstalled() }
+    val peanutsFound by producePeanutsFound(deps.libraryActions, peanutsInstalled, peanutsFolder, resumes)
     // hidden games count too, as on the Game sources screen and its Settings row
     val steamSignedIn = steam is SteamAccountState.SignedIn
-    val sources = remember(installedSources, folders, games, hiddenGames, resumes, steamSignedIn, lastRefresh) {
+    val sources = remember(installedSources, folders, games, hiddenGames, resumes, steamSignedIn, lastRefresh, peanutsInstalled, peanutsFound) {
         gameSourcesStatus(
             installedSources, folders, deps.libraryActions::hasAccess, games + hiddenGames, romsFound = null,
             steamSignedIn = steamSignedIn, droidDeckProblem = droidDeckFolderProblem(lastRefresh),
+            peanutsInstalled = peanutsInstalled, peanutsFound = peanutsFound,
         )
     }
 
@@ -172,6 +176,8 @@ fun OnboardingScreen(controller: ShellController, entry: BackStackEntry, firstRu
                 run = { controller.navigate(Destination.GameSources) },
             ),
         )
+        // only with Peanuts Native installed: its compiled games would look missing, and Play would download them again
+        sources.peanuts?.let { add(peanutsCard(controller, it)) }
         // Selene's square tiles, and the art the stores don't have, come from SteamGridDB with the player's own free key
         // (user, 2026-12-07: without it the tiles were covers cut to a square)
         add(

@@ -207,4 +207,45 @@ class LibraryFolderSetupTest {
         compose.onNodeWithTag(SetupKeys.card("folders")).assertExists()
         compose.onAllNodesWithText("NOT SET").assertCountEquals(0)
     }
+
+    private val peanutsFound = "content://com.android.externalstorage.documents/document/75D7-DC5F%3APeanuts%20Native"
+    private val peanutsTree = "content://com.android.externalstorage.documents/tree/75D7-DC5F%3APeanuts%20Native"
+
+    private fun withPeanuts(shell: FakeShell) {
+        shell.library.installedEmulatorsBySystem["switch"] = listOf("dev.nxnative.android.peanuts")
+        shell.library.suggestedPeanuts = peanutsFound
+        shell.folderPicker.result = peanutsTree
+    }
+
+    /** User, 2026-12-14: the folder Peanuts Native builds its games in is offered in the setup check, only with the app. */
+    @Test
+    fun theSetupCheckOffersPeanutsNativesFolderWithOnePress() {
+        start(prepare = ::withPeanuts, destination = Destination.Onboarding)
+        compose.onNodeWithTag(SetupKeys.card(GameSourcesKeys.PEANUTS)).assertExists()
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        repeat(8) { press(KeyEvent.KEYCODE_DPAD_LEFT) }
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        press(KeyEvent.KEYCODE_BUTTON_A)
+        assertEquals(listOf(peanutsFound), shell.folderPicker.initialUris)
+        assertEquals(peanutsTree, shell.library.peanuts.value)
+    }
+
+    @Test
+    fun theSetupCheckLeavesPeanutsOutWithoutTheApp() {
+        start(destination = Destination.Onboarding)
+        compose.onNodeWithTag(SetupKeys.card(GameSourcesKeys.PEANUTS)).assertDoesNotExist()
+    }
+
+    @Test
+    fun gameSourcesChoosesAndCountsPeanutsNativesFolder() {
+        start(prepare = ::withPeanuts, destination = Destination.GameSources)
+        repeat(3) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
+        compose.onNodeWithTag(GameSourcesKeys.card(GameSourcesKeys.PEANUTS)).assertIsSelected()
+        press(KeyEvent.KEYCODE_BUTTON_A)
+        assertEquals(peanutsTree, shell.library.peanuts.value)
+        val game = fakeGame(1, GameSource.EMULATION).copy(launchExtras = mapOf("system" to "switch", "document_uri" to "$peanutsTree/document/x"))
+        compose.runOnUiThread { shell.library.replaceAll(listOf(game)) }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("1 GAME").onFirst().assertExists()
+    }
 }

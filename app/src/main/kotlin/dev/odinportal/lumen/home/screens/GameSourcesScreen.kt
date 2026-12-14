@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.odinportal.lumen.core.library.Emulation
 import dev.odinportal.lumen.core.library.GameSource
 import dev.odinportal.lumen.core.pchost.PcHostState
 import dev.odinportal.lumen.core.steam.SteamAccountState
@@ -69,6 +70,7 @@ object GameSourcesKeys {
     const val ROMS = "roms"
     const val PC = "pc"
     const val ROMM = "romm"
+    const val PEANUTS = "peanuts"
     const val ROMS_EXTRA_PREFIX = "roms:"
     fun extraRoms(folder: String) = ROMS_EXTRA_PREFIX + folder
     const val ADD_ROMS = "add_roms"
@@ -100,7 +102,7 @@ private class PaneButton(val id: String, val label: String, val run: () -> Unit)
 private val SOURCE_GROUPS = listOf(
     "Storage" to listOf(GameSourcesKeys.ACCESS),
     "Apps" to listOf(GameSourcesKeys.GAMENATIVE, GameSourcesKeys.DROIDDECK, GameSourcesKeys.SHORTCUTS),
-    "Emulators" to listOf(GameSourcesKeys.ROMS, GameSourcesKeys.ROMM),
+    "Emulators" to listOf(GameSourcesKeys.ROMS, GameSourcesKeys.PEANUTS, GameSourcesKeys.ROMM),
     "Streaming" to listOf(GameSourcesKeys.PC),
 )
 
@@ -122,6 +124,7 @@ fun GameSourcesScreen(controller: ShellController, entry: BackStackEntry) {
     val droidDeckFolder by actions.droidDeckFolder.collectAsStateWithLifecycle()
     val romsFolder by actions.romsFolder.collectAsStateWithLifecycle()
     val extraRomsFolders by actions.extraRomsFolders.collectAsStateWithLifecycle()
+    val peanutsFolder by actions.peanutsFolder.collectAsStateWithLifecycle()
     val games by deps.library.games.collectAsStateWithLifecycle()
     val hidden by actions.hiddenGames.collectAsStateWithLifecycle()
     val pc by deps.pcHosts.state.collectAsStateWithLifecycle()
@@ -131,6 +134,8 @@ fun GameSourcesScreen(controller: ShellController, entry: BackStackEntry) {
     val romsFound by produceState<String?>(null, romsFolder, checks) {
         value = if (romsFolder == null) runCatching { actions.suggestedRomsFolder() }.getOrNull() else null
     }
+    val peanutsInstalled = remember(checks) { actions.peanutsInstalled() }
+    val peanutsFound by producePeanutsFound(actions, peanutsInstalled, peanutsFolder, checks)
     OnResume {
         installed = deps.sourceApps.installedSources()
         lumenIsHome = deps.homeAlias.isHome()
@@ -138,11 +143,11 @@ fun GameSourcesScreen(controller: ShellController, entry: BackStackEntry) {
         // the export may have been turned on in the app just now
         controller.refreshLibrary()
     }
-    val folders = StoredFolders(library, gameNativeFolder, droidDeckFolder, romsFolder, extraRomsFolders)
+    val folders = StoredFolders(library, gameNativeFolder, droidDeckFolder, romsFolder, extraRomsFolders, peanutsFolder)
     val steamSignedIn = steam is SteamAccountState.SignedIn
     val droidDeckProblem = droidDeckFolderProblem(lastRefresh)
-    val status = remember(installed, folders, games, hidden, romsFound, checks, steamSignedIn, droidDeckProblem) {
-        gameSourcesStatus(installed, folders, actions::hasAccess, games + hidden, romsFound, steamSignedIn, droidDeckProblem)
+    val status = remember(installed, folders, games, hidden, romsFound, checks, steamSignedIn, droidDeckProblem, peanutsInstalled, peanutsFound) {
+        gameSourcesStatus(installed, folders, actions::hasAccess, games + hidden, romsFound, steamSignedIn, droidDeckProblem, peanutsInstalled, peanutsFound)
     }
     val shortcuts = remember(lumenIsHome, games, hidden) { shortcutsState(lumenIsHome, games + hidden) }
 
@@ -490,6 +495,48 @@ private fun gameSourceCards(controller: ShellController, status: GameSourcesStat
     status.droidDeck?.let { add(exportCard(controller, GameSource.DROIDDECK, it, ::droidDeckExportStep, controller::pickDroidDeckFolder)) }
     add(romsCard(controller, status.roms))
     folders.extraRoms.zip(status.extraRoms).forEach { (folder, state) -> add(extraRomsCard(controller, folder, state)) }
+    status.peanuts?.let { add(peanutsCard(controller, it)) }
+}
+
+internal const val PEANUTS_ABOUT = "Games you compiled play from here and aren't downloaded again."
+
+/** Whether Peanuts Native is on the device: its folder is offered only then. */
+internal fun dev.odinportal.lumen.home.shell.LibraryActions.peanutsInstalled(): Boolean =
+    Emulation.PEANUTS_NATIVE in installedEmulators(Emulation.SWITCH)
+
+/** Peanuts Native's folder on storage while none is set, looked for again on each of [checks]. */
+@Composable
+internal fun producePeanutsFound(
+    actions: dev.odinportal.lumen.home.shell.LibraryActions,
+    installed: Boolean,
+    folder: String?,
+    checks: Int,
+): androidx.compose.runtime.State<String?> = produceState<String?>(null, installed, folder, checks) {
+    value = if (installed && folder == null) runCatching { actions.suggestedPeanutsFolder() }.getOrNull() else null
+}
+
+/** Where Peanuts Native builds its Switch games (Game sources and the setup check): optional, offered where it was found. */
+internal fun peanutsCard(controller: ShellController, state: RomsState): SetupItem {
+    fun item(about: String, ready: Boolean, optional: Boolean, status: String, action: String) = SetupItem(
+        key = GameSourcesKeys.PEANUTS,
+        title = "Peanuts Native",
+        icon = SetupIcon.ROMS,
+        about = about,
+        ready = ready,
+        optional = optional,
+        readyWord = status,
+        missingWord = status,
+        action = action,
+        run = controller::pickPeanutsFolder,
+        iconPackage = Emulation.PEANUTS_NATIVE,
+    )
+    return when (state) {
+        RomsState.NotSet -> item("Choose the folder Peanuts Native builds its games in.", false, true, "Optional", "Choose folder")
+        is RomsState.Found -> item("$PEANUTS_ABOUT $FOLDER_ACCESS_STEP", false, true, "Found", "Use this folder")
+        RomsState.AccessLost -> item(FOLDER_ACCESS_STEP, false, false, "Access lost", "Choose folder")
+        is RomsState.Empty -> item("No compiled games in ${treeFolderLabel(state.folder)}.", false, true, "No games yet", "Change folder")
+        is RomsState.Connected -> item("${treeFolderLabel(state.folder)}. $PEANUTS_ABOUT", true, false, gamesLabel(state.games), "Change folder")
+    }
 }
 
 /** Another folder read for ROMs: its games, and A stops reading it. */
@@ -686,6 +733,7 @@ private fun folderRows(controller: ShellController, installed: Set<GameSource>, 
     FolderRow(GameSourcesKeys.DROIDDECK, "DroidDeck folder", folders.droidDeck, controller::pickDroidDeckFolder, controller::clearDroidDeckFolder)
         .takeIf { GameSource.DROIDDECK in installed || folders.droidDeck != null },
     FolderRow(GameSourcesKeys.ROMS, "ROMs folder", folders.roms, controller::pickRomsFolder, controller::clearRomsFolder),
+    FolderRow(GameSourcesKeys.PEANUTS, "Peanuts Native folder", folders.peanuts, controller::pickPeanutsFolder, controller::clearPeanutsFolder),
 )
 
 /** Room kept around the selected source when it scrolls into view: the focus outline and a little of the next row. */

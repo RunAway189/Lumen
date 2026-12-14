@@ -49,7 +49,7 @@ class RomMLibrary(
     private var loaded = false
 
     /** Every ROM of the server on a platform Lumen plays, by "system|file name" (lower case) and by id: for metadata. */
-    private class Index(val address: String, val byFile: Map<String, RomMRom>, val byId: Map<Int, RomMRom>, val builtAt: Long)
+    private class Index(val address: String, val byFile: Map<String, RomMRom>, val byId: Map<Int, RomMRom>, val bySwitchTitle: Map<String, RomMRom>, val builtAt: Long)
 
     @Volatile private var index: Index? = null
     private val indexLock = Mutex()
@@ -106,6 +106,7 @@ class RomMLibrary(
             index = indexOf(cfg.address, all)
             val games = all.flatMap { (system, roms) ->
                 roms
+                    .filter { !it.missing }
                     .filter { it.fileName.lowercase() !in localFiles[system.id].orEmpty() }
                     // a game of several files comes as RomM's zip, which only some emulators open: those that list zip
                     .filter { !it.multipleFiles || "zip" in system.extensions }
@@ -133,13 +134,16 @@ class RomMLibrary(
     private fun indexOf(address: String, all: List<Pair<dev.odinportal.lumen.core.library.EmuSystem, List<RomMRom>>>): Index {
         val byFile = HashMap<String, RomMRom>()
         val byId = HashMap<Int, RomMRom>()
+        val bySwitchTitle = HashMap<String, RomMRom>()
         all.forEach { (system, roms) ->
-            roms.forEach { rom ->
+            // a record whose file is gone still describes a ROM on this device, after the files that are there
+            roms.sortedBy { it.missing }.forEach { rom ->
+                if (system.id == Emulation.SWITCH) Emulation.switchTitleId(rom.fileName)?.let { bySwitchTitle.putIfAbsent(it, rom) }
                 byFile.putIfAbsent(fileKey(system.id, rom.fileName), rom)
                 byId[rom.id] = rom
             }
         }
-        return Index(address, byFile, byId, clock())
+        return Index(address, byFile, byId, bySwitchTitle, clock())
     }
 
     /** The index, built again when it's older than [INDEX_TTL_MILLIS] or for another server; null without one. */
@@ -171,6 +175,11 @@ class RomMLibrary(
     override suspend fun byId(romId: Int): RomMGameInfo? {
         val idx = freshIndex() ?: return null
         return idx.byId[romId]?.let { info(idx.address, it) }
+    }
+
+    override suspend fun bySwitchTitle(titleId: String): RomMGameInfo? {
+        val idx = freshIndex() ?: return null
+        return idx.bySwitchTitle[titleId]?.let { info(idx.address, it) }
     }
 
     override suspend fun address(): String? = current()?.address

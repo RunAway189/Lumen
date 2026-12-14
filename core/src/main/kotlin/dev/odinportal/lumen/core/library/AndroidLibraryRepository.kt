@@ -181,6 +181,11 @@ class AndroidLibraryRepository(
 
     suspend fun clearRomsFolder() = clearFolder({ it.romsTreeUri }, settings::setRomsTreeUri)
 
+    /** The folder Peanuts Native builds its games in, picked with `ACTION_OPEN_DOCUMENT_TREE`. Rescans. */
+    suspend fun setPeanutsFolder(uri: Uri) = setFolder(uri, { it.peanutsTreeUri }, settings::setPeanutsTreeUri)
+
+    suspend fun clearPeanutsFolder() = clearFolder({ it.peanutsTreeUri }, settings::setPeanutsTreeUri)
+
     /** Another folder read for ROMs beside the ROMs folder, picked with `ACTION_OPEN_DOCUMENT_TREE`. Rescans. */
     suspend fun addRomsFolder(uri: Uri) {
         withContext(ioDispatcher) {
@@ -293,15 +298,21 @@ class AndroidLibraryRepository(
     /** An ES-DE ROMs folder (`ROMs` at the top of internal storage or an SD card) to offer for the ROMs, or null. */
     suspend fun suggestedRomsFolder(): Uri? = withContext(ioDispatcher) { findRomsFolder() }
 
+    /** Peanuts Native's folder of built games on internal storage or an SD card, to offer, or null. */
+    suspend fun suggestedPeanutsFolder(): Uri? = withContext(ioDispatcher) { findTopFolder(listOf(Emulation.PEANUTS_FOLDER)) }
+
     /** Whether Lumen still holds read access for [location] (a granted tree or a folder inside one). */
     fun hasAccess(location: String): Boolean =
         runCatching { SafTree(context, Uri.parse(location)).hasReadGrant() }.getOrDefault(false)
 
-    private fun findRomsFolder(): Uri? {
+    private fun findRomsFolder(): Uri? = findTopFolder(LibraryFolders.ROM_FOLDER_NAMES)
+
+    /** The first folder called one of [names] at the top of a storage volume, or null. */
+    private fun findTopFolder(names: List<String>): Uri? {
         val volumes = context.getSystemService(android.os.storage.StorageManager::class.java)?.storageVolumes.orEmpty()
         for (volume in volumes) {
             val top = volume.directory ?: continue
-            val name = LibraryFolders.ROM_FOLDER_NAMES.firstOrNull { java.io.File(top, it).isDirectory } ?: continue
+            val name = names.firstOrNull { java.io.File(top, it).isDirectory } ?: continue
             return SafLocation.storageFolder("${if (volume.isPrimary) "primary" else volume.uuid}:$name")
         }
         return null
@@ -590,7 +601,21 @@ class AndroidLibraryRepository(
         val games = if (source.source == GameSource.MOONLIGHT && providerInstalled) (importedHostGames() + discovered).distinctBy { it.id } else discovered
         val now = clock()
         gameDao.replaceDiscovered(source.source.name, games.map { it.toRow(now) }, providerInstalled)
+        if (source.source == GameSource.EMULATION) carryOverSwitchGames()
         return SourceRefreshResult(source.source, discovered.size, null, source.folderProblem)
+    }
+
+    /**
+     * A Switch game that changed file (compiled and its dump deleted, downloaded from RomM, updated to a newer version) is
+     * the same game by its title ID: what it left in its old row moves to the one now in the library, when there is just one.
+     */
+    private suspend fun carryOverSwitchGames() {
+        val byTitle = gameDao.emulationRows().groupBy { Emulation.switchTitleId(it.launchExtras) }
+        for ((title, rows) in byTitle) {
+            if (title == null || rows.size < 2) continue
+            val current = rows.singleOrNull { it.installed } ?: continue
+            rows.filter { it.id != current.id }.forEach { gameDao.carryOver(it, current) }
+        }
     }
 
     /**

@@ -81,7 +81,7 @@ object Emulation {
 
     // Switch games as native ports (android/FRONTENDS.md, peanuts/docs/LAUNCHERS.md): the exported `<package>.Launch` alias
     // takes the `.nup` (or Peanuts' `.nutshell` entry) by its path in the extra `game`; Peanuts reads both, Banana only `.nup`
-    private const val PEANUTS_NATIVE = "dev.nxnative.android.peanuts"
+    const val PEANUTS_NATIVE = "dev.nxnative.android.peanuts"
     private const val BANANA_NATIVE = "dev.bananative.android"
     private val NATIVE_SWITCH = listOf(
         EmulatorLaunch.Path(PEANUTS_NATIVE, "$PEANUTS_NATIVE.Launch", "game", setOf("nup", "nutshell", "nsp")),
@@ -229,6 +229,9 @@ object Emulation {
         return "No emulator for ${system.name} is installed. Install $apps."
     }
 
+    /** Whether [packageName] plays compiled Switch games (Peanuts and Banana Native), not only dumps. */
+    fun playsCompiledGames(packageName: String): Boolean = NATIVE_SWITCH.any { it.packageName == packageName }
+
     /** The emulator app's name for players: RetroArch, DuckStation... (its package when Lumen doesn't know it). */
     fun emulatorName(packageName: String): String = when {
         packageName.startsWith("com.retroarch") -> "RetroArch"
@@ -307,6 +310,38 @@ object Emulation {
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
+
+    const val SWITCH = "switch"
+
+    /** The folder Peanuts Native builds its games in, at the top of a storage volume: a folder per title ID with the game's `.nup`. */
+    const val PEANUTS_FOLDER = "Peanuts Native"
+
+    private val SWITCH_TITLE_ID = Regex("01[0-9A-Fa-f]{14}")
+    private val TAGGED_TITLE_ID = Regex("""\[(01[0-9A-Fa-f]{14})]""")
+    private val COMPILED_TYPES = setOf("nup", "nutshell")
+
+    /** Whether a folder is named after a Switch title ID (`0100152000022000`), as those of [PEANUTS_FOLDER] are. */
+    fun isSwitchTitleFolder(name: String): Boolean = SWITCH_TITLE_ID.matches(name)
+
+    /**
+     * The title ID of the Switch game at [path] (a file name, a path or a document id): in its name (`Game [0100...].nsp`),
+     * else its folder's name. One game has the same one in every version, dumped or compiled; null when neither says it.
+     */
+    fun switchTitleId(path: String): String? {
+        TAGGED_TITLE_ID.find(path.substringAfterLast('/'))?.let { return it.groupValues[1].uppercase() }
+        return path.substringBeforeLast('/', "").substringAfterLast('/').substringAfterLast(':').takeIf(::isSwitchTitleFolder)?.uppercase()
+    }
+
+    /** The title ID of a library game from its launch data: a Switch file here, or one on the RomM server; else null. */
+    fun switchTitleId(launchExtras: Map<String, String>): String? {
+        if (launchExtras[EXTRA_SYSTEM] != SWITCH) return null
+        return (launchExtras[EXTRA_DOCUMENT_ID] ?: launchExtras[dev.odinportal.lumen.core.romm.RomMApi.EXTRA_FILE])?.let(::switchTitleId)
+    }
+
+    /** Whether a library game is a Switch game compiled for Peanuts or Banana Native, which plays without its dump. */
+    fun isCompiledSwitchGame(launchExtras: Map<String, String>): Boolean =
+        launchExtras[EXTRA_SYSTEM] == SWITCH &&
+            fileNameOf(launchExtras[EXTRA_DOCUMENT_ID])?.substringAfterLast('.', "")?.lowercase() in COMPILED_TYPES
 
     /** The title ID in a Peanuts frontend entry's name (`Game [0100F43008C44000].nutshell`), or null. */
     fun nutshellTitleId(path: String): String? {
@@ -426,14 +461,35 @@ class EmulationSource(
                 entry(system, doc.id, doc.name, tree.documentUri(doc.id).toString(), choices, isInstalled)
             }
         }.distinctBy { it.id }
+        val compiled = compiledTitles(games)
         val local = games.groupBy({ it.launchExtras[Emulation.EXTRA_SYSTEM].orEmpty() }) {
             Emulation.fileNameOf(it.launchExtras[Emulation.EXTRA_DOCUMENT_ID]).orEmpty().lowercase()
         }.mapValues { it.value.toSet() }
-        return games + serverGames(local)
+        return oncePerSwitchTitle(games + serverGames(local), compiled)
     }
 
     companion object {
         private const val LABEL = "ROMs"
+
+        /** The Switch games compiled on this device that an installed app plays: title ID to the entry that stands for it. */
+        internal fun compiledTitles(games: List<DiscoveredGame>): Map<String, String> = buildMap {
+            for (game in games) {
+                if (game.installState != InstallState.INSTALLED || !Emulation.isCompiledSwitchGame(game.launchExtras)) continue
+                Emulation.switchTitleId(game.launchExtras)?.let { putIfAbsent(it, game.id) }
+            }
+        }
+
+        /**
+         * [games] with each game of [compiled] once: the compiled one stands for its dump and for the RomM server's, which
+         * would only be downloaded again. A dump an emulator plays (Eden) stays: that is another way to play it.
+         */
+        internal fun oncePerSwitchTitle(games: List<DiscoveredGame>, compiled: Map<String, String>): List<DiscoveredGame> {
+            if (compiled.isEmpty()) return games
+            return games.filter { game ->
+                val kept = Emulation.switchTitleId(game.launchExtras)?.let(compiled::get) ?: return@filter true
+                game.id == kept || (game.packageName.isNotEmpty() && !Emulation.playsCompiledGames(game.packageName))
+            }
+        }
 
         /**
          * The games in the folder [rootId] ([children] lists a folder): those in its system folders (`nes/`, `switch/`...);
@@ -447,7 +503,10 @@ class EmulationSource(
             val top = children(rootId)
             val loose = top.filter { !it.isDirectory }.mapNotNull { doc -> Emulation.systemForFile(doc.name)?.let { it to doc } }
             return loose + top.filter { it.isDirectory }.flatMap { folder ->
-                val system = Emulation.systemForFolder(folder.name) ?: return@flatMap emptyList()
+                // a folder per title ID: Peanuts Native's games, whatever the folder they are in is called
+                val system = Emulation.systemForFolder(folder.name)
+                    ?: Emulation.system(Emulation.SWITCH).takeIf { Emulation.isSwitchTitleFolder(folder.name) }
+                    ?: return@flatMap emptyList()
                 collect(children, folder.id, system, depth = 0).map { system to it }
             }
         }

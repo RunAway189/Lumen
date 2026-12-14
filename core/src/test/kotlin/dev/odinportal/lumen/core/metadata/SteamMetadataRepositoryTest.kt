@@ -1206,6 +1206,59 @@ class SteamMetadataRepositoryTest {
         assertTrue(repo.artBytesOnDisk() > 0)
     }
 
+    /** User, 2026-12-14: with the Peanuts Native folder added, the compiled games had lost their cover, texts and art. */
+    @Test
+    fun aCompiledSwitchGameKeepsTheDetailsAndChosenArtOfItsDump() = runBlocking {
+        fun game(id: String, document: String) = DiscoveredGame(id, "Mario Kart 8", "pkg", null, GameSource.EMULATION)
+            .copy(launchExtras = mapOf("system" to "switch", "document_id" to document))
+        val dump = game("rom:dump", "card:ROMs/switch/Mario Kart 8 [0100152000022000].nsp")
+        val compiled = game("rom:compiled", "card:Peanuts Native/0100152000022000/Mario Kart 8.nup")
+        val other = game("rom:other", "card:Peanuts Native/0100000000010000/Odyssey.nup")
+        // no downloads at all: everything comes from what is on the device
+        downloads.value = MediaDownloads(consent = MediaConsent.NOT_NOW)
+        source.games = listOf(dump)
+        val (library, repo) = start()
+        val cover = File(artRoot, "old/1/cover.webp").apply { parentFile!!.mkdirs(); writeBytes(jpeg(600, 900)) }
+        db.metadataDao().upsertMatch(MetadataMatchEntity(dump.id, "romm", "332", "Mario Kart 8 Deluxe", manual = true, updatedAt = now))
+        db.metadataDao().upsert(MetadataMapping.statusRow(dump.id, MetadataStatus.OK, 0, now).copy(description = "Race", coverUri = Uri.fromFile(cover).toString(), source = "romm"))
+        val own = File(artRoot.parentFile, "own.jpg").apply { writeBytes(jpeg(600, 900)) }
+        assertTrue(repo.setUserArt(dump.id, ArtKind.TILE, Uri.fromFile(own).toString()))
+
+        source.games = listOf(compiled, other)
+        library.refresh()
+
+        val kept = withTimeout(10_000) { repo.all.first { it[compiled.id]?.coverUri != null } }.getValue(compiled.id)
+        assertEquals("Race", kept.description)
+        assertTrue(File(Uri.parse(kept.coverUri).path!!).isFile)
+        assertTrue("its own copy of the file", kept.coverUri != Uri.fromFile(cover).toString())
+        assertTrue(db.metadataDao().match(compiled.id)!!.manual)
+        assertTrue(ArtKind.TILE in repo.userArt.first { compiled.id in it }.getValue(compiled.id))
+        assertTrue("the dump keeps its own, should it come back", cover.isFile)
+        assertNull(db.metadataDao().get(other.id))
+        assertTrue(http.requested.isEmpty())
+    }
+
+    /** User, 2026-12-14: the art downloaded again after Clear downloaded media was all fetched once more at the next start. */
+    @Test
+    fun artDownloadedAfterAClearIsNotFetchedAgainAtTheNextStart() = runBlocking {
+        serveSteamPersona()
+        source.games = listOf(gameNativeSteam())
+        val (_, repo) = start()
+        awaitMetadata(repo, P5R)
+        withTimeout(10_000) { repo.ingestState.first { it == IngestState.Idle } }
+        repo.clearArt()
+        withTimeout(30_000) { repo.all.first { it[P5R]?.coverUri != null } }
+        withTimeout(10_000) { repo.ingestState.first { it == IngestState.Idle } }
+        val fetchedAt = db.metadataDao().get(P5R)!!.fetchedAtMillis
+        val requests = http.requested.size
+
+        start()
+
+        kotlinx.coroutines.delay(1_000)
+        assertEquals(requests, http.requested.size)
+        assertEquals(fetchedAt, db.metadataDao().get(P5R)!!.fetchedAtMillis)
+    }
+
     @Test
     fun presentArtFilesAreLeftAlone() = runBlocking {
         serveSteamPersona()

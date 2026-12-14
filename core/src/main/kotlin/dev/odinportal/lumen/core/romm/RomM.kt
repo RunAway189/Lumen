@@ -52,6 +52,8 @@ data class RomMRom(
     val releaseMillis: Long? = null,
     /** Server paths (`/assets/romm/resources/...`) of the screenshots its scan downloaded. */
     val screenshotPaths: List<String> = emptyList(),
+    /** Its file is gone from the server (renamed, or replaced by a newer version); RomM keeps the record until it is cleaned up. */
+    val missing: Boolean = false,
 )
 
 /** Why the server couldn't be used, for the player. */
@@ -104,6 +106,7 @@ object RomMApi {
                 publisher = o.optJSONObject("metadatum")?.optJSONArray("publishers").strings().firstOrNull(),
                 releaseMillis = o.optJSONObject("metadatum")?.optLong("first_release_date", 0)?.takeIf { it > 0 },
                 screenshotPaths = o.optJSONArray("merged_screenshots").strings().map(::encoded),
+                missing = o.optBoolean("missing_from_fs", false),
             )
         } to total
     } catch (e: JSONException) {
