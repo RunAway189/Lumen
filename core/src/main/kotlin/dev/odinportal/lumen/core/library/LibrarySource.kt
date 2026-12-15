@@ -19,6 +19,9 @@ interface LibrarySource {
 
     suspend fun discover(): List<DiscoveredGame>
 
+    /** [discover], handing [early] what is known before the part that waits for the network, when there is such a part. */
+    suspend fun discover(early: suspend (List<DiscoveredGame>) -> Unit): List<DiscoveredGame> = discover()
+
     /** What the last [discover] found wrong with the folder the player chose, said to them; null when nothing. */
     val folderProblem: String? get() = null
 }

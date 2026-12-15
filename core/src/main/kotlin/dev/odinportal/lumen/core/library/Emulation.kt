@@ -493,13 +493,17 @@ class EmulationSource(
     private val choicesProvider: suspend () -> EmulatorChoices = { EmulatorChoices() },
     /** Games on a server (RomM, [dev.odinportal.lumen.core.romm.RomMLibrary]), given the ROMs folder's file names by system. */
     private val serverGames: suspend (Map<String, Set<String>>) -> List<DiscoveredGame> = { emptyList() },
+    /** [serverGames] as the server last listed them, without asking it; null before it did. */
+    private val knownServerGames: suspend (Map<String, Set<String>>) -> List<DiscoveredGame>? = { null },
     /** The ROMs folder and the other folders read for ROMs (tree URIs), the ROMs folder first. */
     private val treeUrisProvider: suspend () -> List<String>,
 ) : LibrarySource {
     override val source = GameSource.EMULATION
     override val providerPackage: String? = null
 
-    override suspend fun discover(): List<DiscoveredGame> {
+    override suspend fun discover(): List<DiscoveredGame> = discover {}
+
+    override suspend fun discover(early: suspend (List<DiscoveredGame>) -> Unit): List<DiscoveredGame> {
         val trees = treeUrisProvider().map { SafTree(context, Uri.parse(it)) }
         if (trees.isEmpty()) return serverGames(emptyMap())
         trees.firstOrNull { !it.hasReadGrant() }?.let { lost ->
@@ -520,6 +524,8 @@ class EmulationSource(
         val local = games.groupBy({ it.launchExtras[Emulation.EXTRA_SYSTEM].orEmpty() }) {
             Emulation.fileNameOf(it.launchExtras[Emulation.EXTRA_DOCUMENT_ID]).orEmpty().lowercase()
         }.mapValues { it.value.toSet() }
+        // a file added or deleted shows at once: the server's list can take a while (user, 2026-12-15)
+        knownServerGames(local)?.let { early(oncePerSwitchTitle(games + it, compiled)) }
         return oncePerSwitchTitle(games + serverGames(local), compiled)
     }
 

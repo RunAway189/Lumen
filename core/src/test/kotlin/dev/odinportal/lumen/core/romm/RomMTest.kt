@@ -201,4 +201,34 @@ class RomMTest {
         assertEquals(listOf(1, 1, 1, null, null), found.map { it?.romId })
         assertEquals(9L, found.first()?.sizeBytes)
     }
+
+    /** User, 2026-12-15: Bionic Commando, deleted from the device, has to be there to install, also while the server is away. */
+    @Test
+    fun theLastListStandsWhileTheServerDoesNotAnswer() {
+        val platforms = 200 to """[{"id":4,"slug":"nes","fs_slug":"nes","name":"NES","rom_count":2}]"""
+        val roms = 200 to """{"items":[{"id":7,"fs_name":"Bionic Commando.nes","name":"Bionic Commando","platform_id":4},
+            {"id":8,"fs_name":"Contra.nes","name":"Contra","platform_id":4}],"total":2}"""
+        val deleted = listOf(200 to """{"id":8,"fs_name":"Contra.nes"}""", 200 to """{"successful_items":1,"failed_ids":[]}""")
+        server(platforms, roms, *deleted.toTypedArray()) { config ->
+            kotlinx.coroutines.runBlocking {
+                val library = library(config)
+                val both = mapOf("nes" to setOf("bionic commando.nes", "contra.nes"))
+                assertNull("nothing listed yet", library.known(both))
+                assertEquals(emptyList<String>(), library.discover(both).map { it.title })
+                val contraOnly = mapOf("nes" to setOf("contra.nes"))
+                assertEquals(listOf("Bionic Commando"), library.known(contraOnly)?.map { it.title })
+                assertNull(library.delete(RomMCopy(8, "Contra.nes", 1)))
+                // the server has no answer left
+                assertEquals("without the one deleted there", listOf("Bionic Commando"), library.discover(emptyMap()).map { it.title })
+                // a start in airplane mode
+                val restarted = library(config)
+                assertEquals(listOf("Bionic Commando"), restarted.discover(emptyMap()).map { it.title })
+                assertEquals(library.known(emptyMap()), restarted.known(emptyMap()))
+                assertNull("another server's", library(config.copy(address = "http://127.0.0.1:1")).known(emptyMap()))
+                library.disconnect()
+                assertNull(library(config).known(emptyMap()))
+                assertNull(library.known(emptyMap()))
+            }
+        }
+    }
 }

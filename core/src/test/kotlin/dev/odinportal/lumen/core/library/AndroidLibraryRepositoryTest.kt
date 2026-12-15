@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -403,6 +404,30 @@ class AndroidLibraryRepositoryTest {
         assertEquals(listOf("track01.bin", "track 02.raw"), RomFiles.beside("disc.gdi", "2\n1 0 4 2352 track01.bin 0\n2 600 0 2352 \"track 02.raw\" 0"))
         assertEquals(listOf("g.img", "g.sub"), RomFiles.beside("g.ccd", ""))
         assertEquals(emptyList<String>(), RomFiles.beside("g.chd", "FILE a"))
+    }
+
+    /** What is on the device shows before the server has answered (user, 2026-12-15). */
+    @Test
+    fun whatIsKnownShowsBeforeTheNetworkAnswers() = runBlocking {
+        val server = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val here = discovered("rom:here", "Here", GameSource.EMULATION)
+        val late = discovered("romm:late", "Late", GameSource.EMULATION)
+        val roms = object : LibrarySource {
+            override val source = GameSource.EMULATION
+            override val providerPackage: String? = null
+            override suspend fun discover() = listOf(here, late)
+            override suspend fun discover(early: suspend (List<DiscoveredGame>) -> Unit): List<DiscoveredGame> {
+                early(listOf(here))
+                server.await()
+                return discover()
+            }
+        }
+        val repo = repository(listOf(roms))
+        val refresh = scope.launch { repo.refresh() }
+        assertEquals(listOf("rom:here"), repo.games.awaitSize(1).map { it.id })
+        server.complete(Unit)
+        refresh.join()
+        assertEquals(setOf("rom:here", "romm:late"), repo.games.awaitSize(2).map { it.id }.toSet())
     }
 
     /** Documents by id with their size, deleted through [android.provider.DocumentsContract]. */

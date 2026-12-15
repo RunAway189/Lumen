@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** What Settings shows of the RomM server, and the download on the way. */
 data class RomMState(
@@ -60,6 +62,72 @@ class RomMLibrary(
     @Volatile private var index: Index? = null
     private val indexLock = Mutex()
 
+    /**
+     * The server's games as it last listed them, by the address they came from: shown while it doesn't answer. Kept in
+     * [listingFile] too, for a start with no network (airplane mode).
+     */
+    private class Listing(val address: String, val roms: List<Pair<dev.odinportal.lumen.core.library.EmuSystem, List<RomMRom>>>)
+
+    private val listingLock = Mutex()
+    private var listing: Listing? = null
+    private var listingRead = false
+    private val listingFile = java.io.File(context.filesDir, "romm_games.json")
+
+    private suspend fun lastListing(): Listing? = listingLock.withLock {
+        if (!listingRead) {
+            listing = runCatching { readListing() }.getOrNull()
+            listingRead = true
+        }
+        listing
+    }
+
+    private suspend fun keepListing(change: (Listing?) -> Listing?) {
+        lastListing()
+        listingLock.withLock {
+            val next = change(listing)
+            listing = next
+            try {
+                if (next == null) listingFile.delete() else writeListing(next)
+            } catch (e: IOException) {
+                // only a start with no network misses it
+                LumenLog.w(TAG, "RomM's games not kept", e.message)
+            }
+        }
+    }
+
+    private fun readListing(): Listing? {
+        if (!listingFile.exists()) return null
+        val json = JSONObject(listingFile.readText())
+        val systems = json.getJSONArray("systems")
+        return Listing(
+            json.getString("address"),
+            (0 until systems.length()).map(systems::getJSONObject).mapNotNull { o ->
+                val system = Emulation.system(o.getString("id")) ?: return@mapNotNull null
+                val roms = o.getJSONArray("roms")
+                system to (0 until roms.length()).map(roms::getJSONObject).map {
+                    RomMRom(it.getInt("id"), it.getString("name"), it.getString("file"), it.getLong("size"), -1, it.getBoolean("multi"), null)
+                }
+            },
+        )
+    }
+
+    /** What [entries] needs, no more. A new file takes the old one's place once written, so a stop midway leaves the old. */
+    private fun writeListing(listing: Listing) {
+        val systems = JSONArray()
+        listing.roms.forEach { (system, roms) ->
+            val list = JSONArray()
+            roms.filter { !it.missing }.forEach {
+                list.put(JSONObject().put("id", it.id).put("name", it.name).put("file", it.fileName).put("size", it.sizeBytes).put("multi", it.multipleFiles))
+            }
+            systems.put(JSONObject().put("id", system.id).put("roms", list))
+        }
+        val text = JSONObject().put("address", listing.address).put("systems", systems).toString()
+        if (listingFile.exists() && listingFile.readText() == text) return
+        val fresh = java.io.File(listingFile.path + ".new")
+        fresh.writeText(text)
+        java.nio.file.Files.move(fresh.toPath(), listingFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
+
     private suspend fun current(): RomMConfig? = lock.withLock {
         if (!loaded) {
             config = runCatching { store.load() }.getOrNull()
@@ -96,34 +164,47 @@ class RomMLibrary(
             loaded = true
         }
         index = null
+        withContext(Dispatchers.IO) { keepListing { null } }
         mutable.update { RomMState(loaded = true) }
     }
 
     /**
      * The server's games on platforms Lumen plays, except those whose file is already in the ROMs folder ([localFiles]:
-     * file names, lower case, by system id). None without a server or when it doesn't answer (its games then leave
-     * until it does).
+     * file names, lower case, by system id). None without a server; when it doesn't answer, the ones it last listed
+     * (none if it never did): a game deleted here while it was away vanished (user, 2026-12-15).
      */
     suspend fun discover(localFiles: Map<String, Set<String>>): List<DiscoveredGame> = withContext(Dispatchers.IO) {
         val cfg = current() ?: return@withContext emptyList()
-        val key = serverKey(cfg.address)
         try {
             val all = serverRoms(cfg)
             index = indexOf(cfg.address, all)
-            val games = all.flatMap { (system, roms) ->
-                roms
-                    .filter { !it.missing }
-                    .filter { it.fileName.lowercase() !in localFiles[system.id].orEmpty() }
-                    // a game of several files comes as RomM's zip, which only some emulators open: those that list zip
-                    .filter { !it.multipleFiles || "zip" in system.extensions }
-                    .map { RomMApi.entry(key, it, system, cfg.address) }
-            }
+            val listed = Listing(cfg.address, all)
+            keepListing { listed }
+            val games = entries(listed, localFiles)
             mutable.update { it.copy(games = games.size, error = null) }
             games
         } catch (e: IOException) {
             LumenLog.w(TAG, "RomM unreachable", e.message)
             mutable.update { it.copy(error = e.message) }
-            emptyList()
+            known(localFiles).orEmpty()
+        }
+    }
+
+    /** [discover] from the list the server last gave, without asking it; null before it gave one. */
+    suspend fun known(localFiles: Map<String, Set<String>>): List<DiscoveredGame>? = withContext(Dispatchers.IO) {
+        val cfg = current() ?: return@withContext null
+        lastListing()?.takeIf { it.address == cfg.address }?.let { entries(it, localFiles) }
+    }
+
+    private fun entries(listing: Listing, localFiles: Map<String, Set<String>>): List<DiscoveredGame> {
+        val key = serverKey(listing.address)
+        return listing.roms.flatMap { (system, roms) ->
+            roms
+                .filter { !it.missing }
+                .filter { it.fileName.lowercase() !in localFiles[system.id].orEmpty() }
+                // a game of several files comes as RomM's zip, which only some emulators open: those that list zip
+                .filter { !it.multipleFiles || "zip" in system.extensions }
+                .map { RomMApi.entry(key, it, system, listing.address) }
         }
     }
 
@@ -309,6 +390,7 @@ class RomMLibrary(
             val client = clientFor(cfg)
             if (client.rom(copy.romId).fileName != copy.fileName) return@withContext "The game changed on the server. Try again."
             client.delete(copy.romId)
+            keepListing { last -> last?.let { old -> Listing(old.address, old.roms.map { (system, roms) -> system to roms.filter { it.id != copy.romId } }) } }
             null
         } catch (e: IOException) {
             e.message ?: "The server didn't answer."

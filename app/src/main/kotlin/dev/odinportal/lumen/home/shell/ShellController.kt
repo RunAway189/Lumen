@@ -260,6 +260,10 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
 
     private var refreshJob: Job? = null
 
+    /** Asked for while [refreshJob] ran: it may have read the folders before the change, so it goes once more. */
+    private var refreshAgain = false
+    private var artRecovery: Job? = null
+
     /** The open Selene dialog; while one is open it takes every input. */
     var dialog by mutableStateOf<ShellDialog?>(null)
         private set
@@ -2824,15 +2828,38 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
      */
     fun refreshLibrary() {
         if (deps.uiSettings.value.steamAutoSync) deps.steam.syncOwnedGames(force = false)
-        if (refreshJob?.isActive == true) return
+        if (refreshJob?.isActive == true) {
+            refreshAgain = true
+            return
+        }
         refreshJob = deps.scope.launch {
+            do {
+                refreshAgain = false
+                try {
+                    deps.library.refresh()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    showNotice("Library refresh failed", "")
+                }
+            } while (refreshAgain)
+            recoverMissingArt()
+        }
+    }
+
+    /**
+     * On its own, not part of [refreshJob]: it waits for the media downloads' one thread, minutes during a trailer, and every
+     * refresh asked for meanwhile was dropped, so new games showed only after Lumen was closed (user, 2026-12-15).
+     */
+    private fun recoverMissingArt() {
+        if (artRecovery?.isActive == true) return
+        artRecovery = deps.scope.launch {
             try {
-                deps.library.refresh()
                 deps.metadata.recoverMissingArt()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                showNotice("Library refresh failed", "")
+                dev.odinportal.lumen.core.diagnostics.LumenLog.w("LumenLibrary", "Missing art not looked for", error.message)
             }
         }
     }

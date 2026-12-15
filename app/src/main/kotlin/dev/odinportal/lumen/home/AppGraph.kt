@@ -87,6 +87,7 @@ class AppGraph(private val app: Application) {
             gameNativeInstalls = { gameNativeInstalls.evidence() },
             familySteamGames = { steamAccount.familyGamesNow() },
             serverGames = { local -> romm.discover(local) },
+            knownServerGames = { local -> romm.known(local) },
         ).also { repo ->
             repo.pcHostSync = { pcHosts.syncLocked() }
             // a game's verdict changed (a download finished, its page was seen): the GameNative tab shows it

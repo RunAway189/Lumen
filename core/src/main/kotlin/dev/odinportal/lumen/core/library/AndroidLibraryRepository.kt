@@ -61,6 +61,8 @@ class AndroidLibraryRepository(
     familySteamGames: () -> List<OwnedSteamGame> = { emptyList() },
     /** Games on a RomM server for the Emulators tab ([dev.odinportal.lumen.core.romm.RomMLibrary.discover]). */
     serverGames: suspend (Map<String, Set<String>>) -> List<DiscoveredGame> = { emptyList() },
+    /** The same as the server last listed them ([dev.odinportal.lumen.core.romm.RomMLibrary.known]). */
+    knownServerGames: suspend (Map<String, Set<String>>) -> List<DiscoveredGame>? = { null },
 ) : LibraryRepository, HostLibrary {
     private val gameDao = database.gameDao()
     private val sources: List<LibrarySource> = sources ?: listOf(
@@ -68,7 +70,7 @@ class AndroidLibraryRepository(
         GameNativeSource(context, { settings.currentAppPreferences().gameNativeTreeUri }, ownedSteamGames, familySteamGames, gameNativeInstalls),
         MoonlightSource(context),
         DroidDeckSource(context, { settings.currentAppPreferences().droidDeckTreeUri }, ownedSteamGames),
-        EmulationSource(context, { settings.currentEmulatorChoices() }, serverGames) { settings.currentAppPreferences().romsTreeUris },
+        EmulationSource(context, { settings.currentEmulatorChoices() }, serverGames, knownServerGames) { settings.currentAppPreferences().romsTreeUris },
     )
     private val refreshMutex = Mutex()
     private val refreshRequests = Channel<Unit>(Channel.CONFLATED)
@@ -588,12 +590,17 @@ class AndroidLibraryRepository(
 
     private suspend fun refreshSource(source: LibrarySource): SourceRefreshResult {
         val discovered = try {
-            source.discover()
+            source.discover { early -> save(source, early) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             return SourceRefreshResult(source.source, 0, e.message ?: e.javaClass.simpleName)
         }
+        save(source, discovered)
+        return SourceRefreshResult(source.source, discovered.size, null, source.folderProblem)
+    }
+
+    private suspend fun save(source: LibrarySource, discovered: List<DiscoveredGame>) {
         val providerInstalled = source.providerPackage
             ?.let { Integrations.isInstalled(context.packageManager, it) }
             ?: true
@@ -603,7 +610,6 @@ class AndroidLibraryRepository(
         val now = clock()
         gameDao.replaceDiscovered(source.source.name, games.map { it.toRow(now) }, providerInstalled)
         if (source.source == GameSource.EMULATION) carryOverSwitchGames()
-        return SourceRefreshResult(source.source, discovered.size, null, source.folderProblem)
     }
 
     /** The files of the ROM [id] and their size; null when its file isn't there. */

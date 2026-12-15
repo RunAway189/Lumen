@@ -102,8 +102,12 @@ class FakeLibraryRepository(initial: List<GameEntry>) : LibraryRepository, Libra
     var refreshCount = 0
         private set
 
+    /** Holds each refresh until it completes. */
+    var refreshGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
     override suspend fun refresh() {
         refreshCount++
+        refreshGate?.await()
     }
 
     override suspend fun setFavourite(id: String, favourite: Boolean) = update(id) { it.copy(isFavourite = favourite) }
@@ -491,6 +495,13 @@ class FakeMetadataRepository(initial: Map<String, GameMetadata> = emptyMap()) : 
     val ingest = MutableStateFlow<IngestState>(IngestState.Idle)
     override val ingestState: StateFlow<IngestState> = ingest
     override fun metadata(gameId: String): Flow<GameMetadata?> = state.map { it[gameId] }
+
+    /** Holds the look for missing art, as a trailer being downloaded does. */
+    var artGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    override suspend fun recoverMissingArt(): List<String> {
+        artGate?.await()
+        return emptyList()
+    }
     override fun requestIngest(gameIds: Collection<String>, force: Boolean) {
         ingestRequests += gameIds
     }
