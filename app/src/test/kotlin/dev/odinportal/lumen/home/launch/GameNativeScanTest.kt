@@ -73,14 +73,23 @@ class GameNativeScanTest {
     }
 
     @Test
-    fun withInstalledGamesFirstTheReadStopsOnceTheyAreBehind() {
-        val games = (1..6).map { "Installed $it" to true } + (1..200).map { "Other $it" to false }
+    fun aVeryLongLibraryIsReadOnlyForAWhilePastItsInstalledGames() {
+        val games = (1..6).map { "Installed $it" to true } + (1..2000).map { "Other $it" to false }
         val gn = FakeGameNative(games)
         val result = Run(GameNativeScan(labels, 0)).until({ listOf(full(gn.window())) }) as Step.Done
 
         assertEquals((1..6).map { "Installed $it" }.toSet(), result.installed)
-        assertTrue("stopped early: ${gn.forward} scrolls", gn.forward < 6)
-        assertTrue("only games seen are said not installed", result.notInstalled.size < 30)
+        assertTrue("stopped early: ${gn.forward} scrolls", gn.forward < 60)
+        assertTrue("only games seen are said not installed", result.notInstalled.size < 240)
+        assertEquals(0, gn.page)
+    }
+
+    /** With nothing installed the read stopped after two screens: the other games stayed unknown (user, 2026-12-15). */
+    @Test
+    fun withNothingInstalledEveryGameIsReadAsNotInstalled() {
+        val gn = FakeGameNative((1..134).map { "Game $it" to false })
+        val result = Run(GameNativeScan(labels, 0)).until({ listOf(full(gn.window())) }) as Step.Done
+        assertEquals(134, result.notInstalled.size)
         assertEquals(0, gn.page)
     }
 

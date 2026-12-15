@@ -64,7 +64,9 @@ With Shizuku allowed, Lumen turns this service on by itself (only its own, leavi
 are) whenever it finds it off; turn off Loading screen over games in Lumen's Settings to stop that.
 While GameNative is in front, the service also reads GameNative's own screens (its library's Installed marks, a game's page with Play or Install,
 its "not installed" and "uninstalled" messages) and, once at setup or when you choose Rescan in Settings > Game
-sources, opens GameNative behind a cover to read which games in its library carry its Installed mark. With notification access, Lumen also reads
+sources, opens GameNative behind a cover to read which games in its library carry its Installed mark. When you press
+Install on a GameNative game in Lumen, the service types its title into GameNative's search, opens its page and presses
+Install there; GameNative then asks you what to install, and Lumen never answers for you. With notification access, Lumen also reads
 GameNative's download notification to see when a download finishes. All of this only tells Lumen which of your owned
 Steam games GameNative has installed: Lumen keeps just each game's Steam app number, installed or not, how it knew and
 when, on the device (not in backups), and no screen or notification text. Nothing else it sees is stored, and nothing

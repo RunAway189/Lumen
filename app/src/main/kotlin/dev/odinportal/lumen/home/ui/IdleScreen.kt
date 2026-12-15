@@ -98,7 +98,11 @@ internal fun idleSlides(
             blurred = game.artwork.coverUri ?: iconModel(game),
             logo = game.artwork.logoUri,
             title = game.title,
-            status = if (game.installState == InstallState.NOT_INSTALLED) "Not installed" else "Installed",
+            status = when (game.installState) {
+                InstallState.INSTALLED -> "Installed"
+                InstallState.NOT_INSTALLED -> "Not installed"
+                InstallState.UNKNOWN -> game.source.label()
+            },
             figures = figures,
         )
     }

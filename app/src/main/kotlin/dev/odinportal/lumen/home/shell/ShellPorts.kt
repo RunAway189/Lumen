@@ -478,6 +478,9 @@ interface SystemActions {
     fun openHomeSettings(): Boolean
     fun openApp(packageName: String): Boolean
 
+    /** Opens DroidDeck on the page of the Steam game [appId], where it installs; false when DroidDeck can't be opened. */
+    fun openDroidDeckGame(appId: Int): Boolean = false
+
     /** Whether [packageName] is installed with a screen to open. */
     fun hasApp(packageName: String): Boolean
 

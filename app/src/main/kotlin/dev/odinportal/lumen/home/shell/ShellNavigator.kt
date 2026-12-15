@@ -45,7 +45,8 @@ sealed interface Destination {
     /** A game's options (Selene's Game options), Y on a game on the home. */
     /** [playWith]: opens on Play with (a failed launch's way out); Back still lands on the options. */
     /** [playOn]: opens on Play on, the list of the places a game in several sources can start from. */
-    data class GameOptions(val gameId: String, val playWith: Boolean = false, val playOn: Boolean = false) : Destination
+    /** [openIn]: only Open in, the sources a game found in search can be shown in. */
+    data class GameOptions(val gameId: String, val playWith: Boolean = false, val playOn: Boolean = false, val openIn: Boolean = false) : Destination
     data object Capabilities : Destination
     data object HiddenGames : Destination
     data object TabOrder : Destination

@@ -21,7 +21,8 @@ fun steamSiblingId(gameId: String): String? {
 /**
  * Every copy of a Steam game with the history of the game: played last when either copy was, and the time played in
  * both. Lumen records a session against the copy that was launched and closes any other open session first, so the
- * copies' sessions never overlap and their times add up without counting anything twice. Other games are untouched.
+ * copies' sessions never overlap and their times add up without counting anything twice. Each copy keeps its own figures in
+ * [GameEntry.ownHistory]. Other games are untouched.
  */
 fun withSharedSteamHistory(games: List<GameEntry>): List<GameEntry> {
     val shared = GameCopies.groups(games).filter { it.size > 1 }
@@ -34,6 +35,10 @@ fun withSharedSteamHistory(games: List<GameEntry>): List<GameEntry> {
     }
     return games.map { game ->
         val (last, total) = history[game.id] ?: return@map game
-        game.copy(lastPlayedAtMillis = last, totalPlayMillis = total)
+        game.copy(
+            lastPlayedAtMillis = last,
+            totalPlayMillis = total,
+            ownHistory = CopyHistory(game.lastPlayedAtMillis, game.totalPlayMillis),
+        )
     }
 }

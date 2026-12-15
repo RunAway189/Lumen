@@ -18,6 +18,9 @@ data class GameArtwork(
     val logoUri: String? = null,
 )
 
+/** When one copy of a game was last played and for how long, without the game's other copies ([withSharedSteamHistory]). */
+data class CopyHistory(val lastPlayedAtMillis: Long?, val totalPlayMillis: Long)
+
 data class GameEntry(
     val id: String,
     val title: String,
@@ -39,7 +42,14 @@ data class GameEntry(
     val isRemoved: Boolean = false,
     /** A game from a PC streaming host that doesn't answer now ("PC offline"): A says so instead of opening Moonlight. */
     val hostOffline: Boolean = false,
-)
+    /** This copy's own history when the figures above count the game's other copies too; null: they are its own. */
+    val ownHistory: CopyHistory? = null,
+) {
+    /** The game with only what was played from this copy: what its source's own tab goes by. */
+    fun withOwnHistory(): GameEntry = ownHistory?.let {
+        copy(lastPlayedAtMillis = it.lastPlayedAtMillis, totalPlayMillis = it.totalPlayMillis, ownHistory = null)
+    } ?: this
+}
 
 interface LibraryRepository {
     val games: StateFlow<List<GameEntry>>

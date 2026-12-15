@@ -13,6 +13,9 @@ import dev.odinportal.lumen.home.shell.gameNativeSteamAppId
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -54,10 +57,16 @@ class GameNativeDetector(
         }
     }
 
+    private val refused = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+    override val refusedLaunches: Flow<Int> = refused.asSharedFlow()
+
     fun sighted(seen: List<GnSighting>) {
         scope.launch(io) {
             val now = clock()
-            for (s in seen) store.record(s.appId, s.installed, InstallEvidenceSource.SCREEN, now)
+            for (s in seen) {
+                store.record(s.appId, s.installed, InstallEvidenceSource.SCREEN, now)
+                if (s.why == GnSighting.Why.NOT_INSTALLED_DIALOG) refused.tryEmit(s.appId)
+            }
         }
     }
 
@@ -81,12 +90,17 @@ class GameNativeDetector(
         // read again once a week: games installed or removed in GameNative itself since show right without Frontend Sync
         // (a player on Reddit, 2026-12-07: "does not seem to detect if the game is installed or not")
         state.lastScanAt?.let { last -> return clock() - last >= RESCAN_MS && canScan() }
-        if (state.attempts >= MAX_AUTO_ATTEMPTS) return false
         val lastAttempt = state.lastAttemptAt
+        // out of tries: again only once GameNative has shown its games since (the player hadn't signed in there yet)
+        if (state.attempts >= MAX_AUTO_ATTEMPTS && (lastAttempt == null || !seenSince(lastAttempt))) return false
         if (lastAttempt != null && clock() - lastAttempt < AUTO_RETRY_MS) return false
         val unknown = games().any { gameNativeSteamAppId(it) != null && it.installState == InstallState.UNKNOWN }
         return unknown && canScan()
     }
+
+    /** Whether a game was read on GameNative's own screens after [at]: its library is there to read. */
+    private fun seenSince(at: Long): Boolean =
+        store.evidence().values.any { it.source == InstallEvidenceSource.SCREEN && it.seenAt > at }
 
     override fun scan(onDone: (Int?) -> Unit): Boolean {
         val eyes = GameScreenService.service()?.gameNativeEyes ?: return false

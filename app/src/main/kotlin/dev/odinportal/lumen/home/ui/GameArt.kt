@@ -406,7 +406,7 @@ fun SpotlightTile(
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.TileContent(game: GameView, focus: () -> Float = { 0f }) {
     val notInstalled = game.entry.installState == InstallState.NOT_INSTALLED
-    TileFace(game, Modifier.fillMaxSize().notInstalledDim(notInstalled).clip(Lumen.shapes.spotlightCardClip))
+    TileFace(game, Modifier.fillMaxSize().notInstalledDim(game).clip(Lumen.shapes.spotlightCardClip))
     if (notInstalled) DownloadBadge(Modifier.align(Alignment.BottomEnd).padding(end = 8.su, bottom = if (LocalDownloadProgress.current(game.id) == null) 8.su else 20.su))
     SwitchPlayerBadge(game, Modifier.align(Alignment.BottomEnd).padding(end = 8.su, bottom = 8.su))
     DownloadBar(game, Modifier.align(Alignment.BottomCenter))
@@ -602,9 +602,12 @@ private fun Modifier.tileGlint(shape: androidx.compose.ui.graphics.Shape, offset
         }
     }
 
-/** Dims the art of a game that isn't installed, focused or not (user, 2026-12-05: the dim never lifts on focus). */
-private fun Modifier.notInstalledDim(notInstalled: Boolean): Modifier =
-    if (!notInstalled) this else graphicsLayer { alpha = LumenAlpha.NOT_INSTALLED }
+/**
+ * Dims the art of a game that isn't installed, focused or not (user, 2026-12-05: the dim never lifts on focus), or that
+ * Lumen can't tell about: it must not pass for installed. Only a game known not installed has the download badge too.
+ */
+private fun Modifier.notInstalledDim(game: GameView): Modifier =
+    if (game.entry.installState == InstallState.INSTALLED) this else graphicsLayer { alpha = LumenAlpha.NOT_INSTALLED }
 
 /** 26 su disc like the trailer sound badge, holding a download arrow: the game is owned but not installed. */
 @Composable
@@ -859,7 +862,7 @@ fun CoverCard(
         val notInstalled = game.entry.installState == InstallState.NOT_INSTALLED
         val faceModifier = Modifier
             .fillMaxSize()
-            .notInstalledDim(notInstalled)
+            .notInstalledDim(game)
             .clip(shapes.coverClip)
         ArtOrGeneratedCover(
             game,

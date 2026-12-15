@@ -69,6 +69,9 @@ class GameCopiesTest {
         val shared = withSharedSteamHistory(library)
         assertEquals(listOf(3_000L, 3_000L), shared.map { it.totalPlayMillis })
         assertEquals(listOf(9L, 9L), shared.map { it.lastPlayedAtMillis })
+        // each copy still knows its own
+        assertEquals(listOf(5L to 1_000L, 9L to 2_000L), shared.map { it.withOwnHistory() }.map { it.lastPlayedAtMillis to it.totalPlayMillis })
+        assertEquals("shared again from its own figures", shared, withSharedSteamHistory(shared.map { it.withOwnHistory() }))
     }
 
     /** One Switch game as a dump (Eden) and compiled (Peanuts): one game, its copies by app (user, 2026-12-14). */

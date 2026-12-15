@@ -54,7 +54,10 @@ internal class GameNativeEyes(private val service: AccessibilityService, private
 
     private fun readPassively() {
         passivePending = false
-        if (scan != null || GameScreenWatch.current != null) return
+        if (scan != null) return
+        // a launch under way: only GameNative's "not installed" message matters, its library behind it says nothing new
+        val launching = GameScreenWatch.current
+        if (launching != null && launching.packageName != Integrations.GAMENATIVE_PACKAGE) return
         lastPassiveAt = SystemClock.uptimeMillis()
         val detector = detector
         val candidates = detector.candidates()
@@ -64,6 +67,7 @@ internal class GameNativeEyes(private val service: AccessibilityService, private
         // title matching is the heavy part: off the main thread
         LumenApp.graph(service).backgroundScope.launch {
             val seen = GameNativeScreens.sightings(windows, detector.labels, candidates)
+                .filter { launching == null || it.why == GnSighting.Why.NOT_INSTALLED_DIALOG }
             if (seen.isNotEmpty()) detector.sighted(seen)
         }
     }
@@ -217,13 +221,14 @@ internal class GameNativeEyes(private val service: AccessibilityService, private
 
     /**
      * Lumen is opening GameNative so the player can install [title]: once its library is up, types the title into
-     * GameNative's search (see [GameNativeSearch]). Not while a scan or a launch is being watched.
+     * GameNative's search, opens the game's page and presses its Install, up to GameNative's own question (see
+     * [GameNativeSearch]). Not while a scan or a launch is being watched.
      */
     fun search(title: String) {
         main.post {
             if (scan != null || GameScreenWatch.current != null) return@post
             search?.let { main.removeCallbacks(it.look) }
-            val searching = Searching(GameNativeSearch(title, LumenApp.graph(service).gameNativeDetector.labels, SystemClock.uptimeMillis()))
+            val searching = Searching(GameNativeSearch(title, LumenApp.graph(service).gameNativeDetector.labels, SystemClock.uptimeMillis(), install = true))
             search = searching
             main.postDelayed(searching.look, GameNativeSearch.LOOK_EVERY_MS)
         }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -34,6 +35,8 @@ class GameNativeDetectionShellTest {
         var due = false
         var can = true
         var finish: ((Int?) -> Unit)? = null
+        val refused = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+        override val refusedLaunches = refused
         override fun launched(game: GameEntry) {
             calls += "launched ${game.id}"
         }
@@ -90,6 +93,43 @@ class GameNativeDetectionShellTest {
         controller.launch(portal)
         idle()
         assertEquals(listOf("launched g1"), detection.calls)
+    }
+
+    /** Spyro, not installed, counted 27 seconds of play behind GameNative's message (user, 2026-12-15). */
+    @Test
+    fun aLaunchGameNativeRefusesIsNotPlayed() {
+        controller.launch(portal)
+        idle()
+        detection.refused.tryEmit(1145360)
+        idle()
+        assertEquals("another game's message changes nothing", "g1", controller.runningGameId)
+        detection.refused.tryEmit(620)
+        idle()
+        assertNull(controller.runningGameId)
+        assertEquals(1, shell.sessionTracker.calls.count { it.startsWith("launchFailed g1") })
+        assertEquals(0, shell.sessionTracker.calls.count { it.startsWith("ended") })
+    }
+
+    @Test
+    fun droidDeckOpensOnThePageOfTheGameToInstall() {
+        val droidDeck = fakeGame(3, GameSource.DROIDDECK).copy(
+            installState = InstallState.NOT_INSTALLED,
+            launchExtras = mapOf(Integrations.DROIDDECK_EXTRA_APP_ID to "774361", Integrations.DROIDDECK_EXTRA_GAME_SOURCE to "STEAM"),
+        )
+        controller.launch(droidDeck)
+        idle()
+        assertEquals(listOf(774361), shell.systemActions.openedDroidDeckGames)
+        assertEquals(emptyList<String>(), shell.systemActions.openedApps)
+
+        // a DroidDeck that can't be opened there: the app itself, as before
+        shell.systemActions.droidDeckOpens = false
+        controller.launch(droidDeck)
+        idle()
+        assertEquals(1, shell.systemActions.openedApps.size)
+
+        val intent = dev.odinportal.lumen.home.droidDeckGameIntent(774361)
+        assertEquals("app:steamstore:774361", intent.getStringExtra("droiddeck.nav"))
+        assertEquals(Integrations.DROIDDECK_PACKAGE, intent.component?.packageName)
     }
 
     @Test

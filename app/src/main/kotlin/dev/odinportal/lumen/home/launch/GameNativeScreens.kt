@@ -244,5 +244,26 @@ object GameNativeScreens {
     fun cardContainer(nodes: List<GnFlat>, labels: GameNativeLabels): GnNode? =
         cardNodes(nodes, labels).mapNotNull { it.first.parent }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key?.node
 
+    /** The one card on screen of the game [title], its marks and punctuation aside; null when none or several are. */
+    fun cardOf(nodes: List<GnFlat>, labels: GameNativeLabels, title: String): GnNode? {
+        val wanted = TitleMatcher.compact(title).ifEmpty { return null }
+        return cardNodes(nodes, labels).filter { TitleMatcher.compact(it.second.title) == wanted }.singleOrNull()?.first?.node
+    }
+
+    /** Install on the page of the game [title]; null on any other screen, and when the page offers Play. */
+    fun installButton(nodes: List<GnFlat>, labels: GameNativeLabels, title: String): GnNode? {
+        if (!isPageOf(nodes, labels, title) || nodes.any { GameNativeLabels.label(it.text) in labels.play }) return null
+        return nodes.asSequence()
+            .filter { GameNativeLabels.label(it.text) in labels.install }
+            .firstNotNullOfOrNull { word -> generateSequence(word) { it.parent }.take(CARD_DEPTH).firstOrNull { it.isClickable } }
+            ?.node
+    }
+
+    /** Whether the window is the page of the game [title]. */
+    fun isPageOf(nodes: List<GnFlat>, labels: GameNativeLabels, title: String): Boolean {
+        val wanted = TitleMatcher.compact(title)
+        return wanted.isNotEmpty() && isGamePage(nodes, labels) && nodes.any { TitleMatcher.compact(it.text) == wanted }
+    }
+
     private const val CARD_DEPTH = 4
 }

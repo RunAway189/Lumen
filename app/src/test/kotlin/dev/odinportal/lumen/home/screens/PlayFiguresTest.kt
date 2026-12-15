@@ -84,6 +84,19 @@ class PlayFiguresTest {
         assertEquals(portal.entry.lastPlayedAtMillis to portal.entry.totalPlayMillis, droidDeck.lastPlayedAtMillis to droidDeck.totalPlayMillis)
     }
 
+    /** Hades played in DroidDeck showed as Recently played in GameNative's tab (user, 2026-12-15). */
+    @Test
+    fun aSourcesOwnTabCountsOnlyWhatWasPlayedFromIt() {
+        val views = library().map { GameView(it, null) }
+        fun recent(tab: SourceTab) = withTabHistory(views, tab).filter { tab.matches(it.entry) && HomeFilter.RECENT.matches(it) }.map { it.id }
+
+        assertEquals(emptyList<String>(), recent(SourceTab.GAMENATIVE))
+        assertEquals(listOf("droiddeck:STEAM:620"), recent(SourceTab.DROIDDECK))
+        assertEquals("All counts every copy", listOf("gamenative:STEAM:620", "droiddeck:STEAM:620", "g1"), recent(SourceTab.ALL))
+        val gameNative = withTabHistory(views, SourceTab.GAMENATIVE).single { it.id == "gamenative:STEAM:620" }
+        assertTrue(HomeFilter.UNPLAYED.matches(gameNative))
+    }
+
     @Test
     fun playTimeHasOneWording() {
         assertEquals("Not played", formatPlaytime(0))
