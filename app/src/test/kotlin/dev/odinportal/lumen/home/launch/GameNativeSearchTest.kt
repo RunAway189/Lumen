@@ -94,6 +94,7 @@ class GameNativeSearchTest {
     private inner class Results(val titles: List<String>, val page: (String) -> FakeGnNode) {
         val gn = FakeGameNative()
         var open: String? = null
+        var scrolls = true
         var installs = 0
 
         fun window(): FakeGnNode {
@@ -102,7 +103,7 @@ class GameNativeSearchTest {
             val cards = titles.map { title ->
                 FakeGnNode(isClickable = true, onClick = { open = title; true }, children = GameNativeTrees.card(title, false).children)
             }
-            return FakeGnNode(children = listOf(FakeGnNode(isScrollable = true, children = cards)))
+            return FakeGnNode(children = listOf(FakeGnNode(isScrollable = scrolls, isList = true, children = cards)))
         }
 
         fun install(title: String) = FakeGnNode(
@@ -125,6 +126,15 @@ class GameNativeSearchTest {
         results = Results(listOf("Hades", "Hades II")) { results.install(it) }
         assertEquals(Step.Done(true, "Install pressed"), installing(results))
         assertEquals("Hades", results.open)
+        assertEquals(1, results.installs)
+    }
+
+    /** Cuphead was typed and then left there: one result fits on screen, and such a list doesn't scroll (user, 2026-12-15). */
+    @Test
+    fun aResultThatFitsOnScreenIsOpenedToo() {
+        lateinit var results: Results
+        results = Results(listOf("Hades")) { results.install(it) }.also { it.scrolls = false }
+        assertEquals(Step.Done(true, "Install pressed"), installing(results))
         assertEquals(1, results.installs)
     }
 
