@@ -87,6 +87,7 @@ class AppGraph(private val app: Application) {
             gameNativeInstalls = { gameNativeInstalls.evidence() },
             familySteamGames = { steamAccount.familyGamesNow() },
             serverGames = { local -> romm.discover(local) },
+            knownServerGames = { local -> romm.known(local) },
         ).also { repo ->
             repo.pcHostSync = { pcHosts.syncLocked() }
             // a game's verdict changed (a download finished, its page was seen): the GameNative tab shows it
@@ -340,6 +341,8 @@ class AppGraph(private val app: Application) {
                     romm.disconnect()
                     libraryRepository.refresh()
                 }
+                override suspend fun copyOf(game: dev.odinportal.lumen.core.library.GameEntry) = romm.copyOf(game.launchExtras)
+                override suspend fun delete(copy: dev.odinportal.lumen.core.romm.RomMCopy): String? = romm.delete(copy).also { libraryRepository.refresh() }
                 override suspend fun download(game: dev.odinportal.lumen.core.library.GameEntry): String? {
                     val extras = game.launchExtras
                     val id = extras[dev.odinportal.lumen.core.romm.RomMApi.EXTRA_ROM_ID]?.toIntOrNull() ?: return "This game isn't on your RomM server."

@@ -103,6 +103,8 @@ fun LumenShell(controller: ShellController, systemReducedMotion: Boolean) {
     LaunchedEffect(controller, suppressTrailers) { controller.trailers.setSuppressed(suppressTrailers) }
     LaunchedEffect(controller, reducedMotion) { controller.trailers.setReducedMotion(reducedMotion) }
     val onFocusMoved = remember(controller) { { controller.onFocusMoved() } }
+    val games by deps.library.games.collectAsStateWithLifecycle()
+    val switchPlayers = remember(games) { dev.odinportal.lumen.core.library.GameCopies.switchPlayers(games) }
     val playSound = remember(controller) { { sound: UiSound -> controller.sounds.play(sound) } }
     val panelHaze = remember { dev.chrisbanes.haze.HazeState() }
     val dispatch = remember(controller) { { action: dev.odinportal.lumen.home.input.InputAction -> controller.onAction(action, isRepeat = false) } }
@@ -132,6 +134,7 @@ fun LumenShell(controller: ShellController, systemReducedMotion: Boolean) {
             LocalFocusMoved provides onFocusMoved,
             LocalUiSound provides playSound,
             dev.odinportal.lumen.home.ui.LocalDownloadProgress provides controller::downloadProgress,
+            dev.odinportal.lumen.home.ui.LocalSwitchPlayers provides switchPlayers,
             LocalInputDispatch provides dispatch,
             // what the popup panels' frosted glass blurs (the art here, each screen's content there)
             dev.odinportal.lumen.home.ui.LocalPanelHaze provides panelHaze,

@@ -169,6 +169,10 @@ interface ShellPreferences {
     val pinnedApps: StateFlow<List<String>>
     fun setPinnedApps(ids: List<String>)
 
+    /** Switch games Play no longer suggests compiling in Peanuts Native, by game id. */
+    val peanutsDeclined: StateFlow<List<String>>
+    fun setPeanutsDeclined(ids: List<String>)
+
     /** The home's tabs in the order the player set (tab names, [HomeTab.name]); empty: as Lumen shows them. */
     val tabOrder: StateFlow<List<String>>
     fun setTabOrder(names: List<String>)
@@ -604,6 +608,12 @@ interface LibraryActions {
     suspend fun setPeanutsFolder(treeUri: String)
     suspend fun clearPeanutsFolder()
 
+    /** How many files a ROM has on this device and their size, or null. */
+    suspend fun romFiles(id: String): dev.odinportal.lumen.core.library.RomFiles? = null
+
+    /** Deletes a ROM's files from this device, for good. False when nothing was deleted. */
+    suspend fun deleteRom(id: String): Boolean = false
+
     /** Keeps access to the picked library folder and gives every source without a folder its folder in it. */
     suspend fun setLibraryFolder(treeUri: String): LibraryFolderSetup
 
@@ -801,6 +811,12 @@ interface RomMPort {
 
     /** Downloads a RomM game into the ROMs folder; null when it's there, else why not. */
     suspend fun download(game: dev.odinportal.lumen.core.library.GameEntry): String?
+
+    /** The server's file of [game], or null when it has none or doesn't answer. */
+    suspend fun copyOf(game: dev.odinportal.lumen.core.library.GameEntry): dev.odinportal.lumen.core.romm.RomMCopy? = null
+
+    /** Deletes [copy] from the server for good; null when it's gone, else why not. */
+    suspend fun delete(copy: dev.odinportal.lumen.core.romm.RomMCopy): String? = "RomM isn't available."
 }
 
 object NoRomM : RomMPort {

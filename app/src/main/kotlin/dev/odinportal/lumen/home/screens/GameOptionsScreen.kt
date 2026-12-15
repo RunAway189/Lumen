@@ -118,6 +118,7 @@ internal enum class OptionLevel(val title: String) {
     CORE("Core"),
     RUNNER("Play with"),
     SOURCES("Play on"),
+    DELETE("Delete"),
     COLLECTIONS("Collections and platform"),
     PLATFORM("Platform"),
     PLATFORM_ICON("Icon"),
@@ -183,6 +184,11 @@ fun GameOptionsScreen(controller: ShellController, entry: BackStackEntry, gameId
         OptionLevel.CORE -> coreOptions(controller, game, emulatorChoices.gameCores[game.id])
         OptionLevel.RUNNER -> emulatorChoices.runners.let { runnerOptions(controller, game, games) }
         OptionLevel.SOURCES -> sourceOptions(controller, game, games)
+        OptionLevel.DELETE -> {
+            // the server is asked while its rows wait; null: not yet
+            val server by androidx.compose.runtime.produceState<ServerCopy?>(null, game.id) { value = ServerCopy(controller.serverCopy(game)) }
+            deleteOptions(controller, game, games, server)
+        }
         OptionLevel.COLLECTIONS -> collectionOptions(controller, game, collections) + platformOptions(controller, game, platforms) { levels.add(it) }
         OptionLevel.PLATFORM -> platformOptions(controller, game, platforms) { levels.add(it) }
         OptionLevel.PLATFORM_ICON -> platformIconOptions(controller, game, platforms)
@@ -478,9 +484,17 @@ private fun gameOptions(controller: ShellController, game: GameEntry, emulatorCh
         add(GameOption("Metadata source", null, LumenIcon.REFRESH, opens = true) { open(OptionLevel.METADATA) })
     }
     add(GameOption("Artwork", null, LumenIcon.COLLECTION, opens = true) { open(OptionLevel.ARTWORK) })
+    if (controller.canCompileInPeanuts(game)) {
+        add(GameOption("Compile in Peanuts Native", null, LumenIcon.EMULATION) { controller.askCompileInPeanuts(game) })
+    }
     // Selene's last two rows, each asking first. Remove takes any game out of the lists (a rescan doesn't bring it back;
     // Settings > Hidden games does); Android's own games uninstall through Android.
-    add(GameOption("Remove from library", null, LumenIcon.CLOSE, warn = true) { askRemove(controller, game) })
+    // A ROM has Delete instead, beside Hidden, which keeps it out of the lists as Remove would (user, 2026-12-14).
+    if (game.source != GameSource.EMULATION) {
+        add(GameOption("Remove from library", null, LumenIcon.CLOSE, warn = true) { askRemove(controller, game) })
+    } else if (controller.profiles.activeKids == null) {
+        add(GameOption("Delete…", null, LumenIcon.DELETE, opens = true, warn = true) { open(OptionLevel.DELETE) })
+    }
     if (canUninstall(controller, game)) {
         add(GameOption("Uninstall", null, LumenIcon.DELETE, warn = true) { askUninstall(controller, game) })
     }
@@ -785,6 +799,35 @@ private fun sourceOptions(controller: ShellController, game: GameEntry, library:
             controller.launch(copy, askSource = false)
         }
     }
+
+/** What the RomM server answered about a game: its [copy] there, or none. */
+private class ServerCopy(val copy: dev.odinportal.lumen.core.romm.RomMCopy?)
+
+/**
+ * Delete: the ROM's files on this device, its file on the RomM server, or both. A Switch game here as a dump and compiled
+ * has a row for each, by the app that plays it. [server] null: the server hasn't answered yet.
+ */
+private fun deleteOptions(controller: ShellController, game: GameEntry, library: List<GameEntry>, server: ServerCopy?): List<GameOption> = buildList {
+    val here = GameCopies.copiesOf(game, library).filter { it.source == GameSource.EMULATION && it.installState != InstallState.NOT_INSTALLED }
+    val copy = server?.copy
+    fun player(version: GameEntry) = Emulation.switchPlayer(version)?.let(Emulation::emulatorName)
+    here.forEach { version ->
+        val label = if (here.size > 1) "${player(version) ?: "Other"} version" else "From this device"
+        add(GameOption(label, Emulation.fileNameOf(version.launchExtras[Emulation.EXTRA_DOCUMENT_ID]), LumenIcon.DELETE, warn = true) {
+            if (Emulation.isPeanutsGame(version.launchExtras)) controller.askDeleteCompiled()
+            else controller.askDelete(version, here = true, server = null, onServer = copy, otherVersion = here.firstOrNull { it.id != version.id }?.let(::player))
+        })
+    }
+    if (copy != null) {
+        add(GameOption("From RomM", copy.fileName, LumenIcon.DELETE, warn = true) { controller.askDelete(here.firstOrNull() ?: game, here = false, server = copy) })
+        here.singleOrNull()?.takeUnless { Emulation.isPeanutsGame(it.launchExtras) }?.let { only ->
+            add(GameOption("From both", "This device and RomM", LumenIcon.DELETE, warn = true) { controller.askDelete(only, here = true, server = copy) })
+        }
+    } else if (controller.deps.romm.state.value.address != null) {
+        add(GameOption("From RomM", if (server == null) "Looking on your server…" else "Not there, or your server didn't answer", LumenIcon.DELETE, warn = true) {})
+    }
+    if (isEmpty()) add(GameOption("Nothing to delete", null, LumenIcon.DELETE) {})
+}
 
 /**
  * Artwork: a picture of the player's own for the cover, tile, background or logo (from the device), or one of SteamGridDB's

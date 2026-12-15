@@ -654,24 +654,34 @@ internal fun DownloadBar(game: GameView, modifier: Modifier) {
 
 internal fun downloadBarTag(id: String) = "downloadBar:$id"
 
+/** The apps a Switch game here in more than one version plays in, by game id ([dev.odinportal.lumen.core.library.GameCopies.switchPlayers]). */
+internal val LocalSwitchPlayers = androidx.compose.runtime.staticCompositionLocalOf<Map<String, List<String>>> { emptyMap() }
+
 /**
  * The icon of the app a Switch game plays in, on its tile: a dump (Eden) and a compiled game (Peanuts Native) look the same
- * otherwise (user, 2026-12-14). Nothing for any other game.
+ * otherwise (user, 2026-12-14). Both icons when both are here. Nothing for any other game.
  */
 @Composable
 internal fun SwitchPlayerBadge(game: GameView, modifier: Modifier) {
     val player = dev.odinportal.lumen.core.library.Emulation.switchPlayer(game.entry) ?: return
+    val players = LocalSwitchPlayers.current[game.id] ?: listOf(player)
+    androidx.compose.foundation.layout.Row(modifier.testTag(switchPlayerTag(game.id)), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.su)) {
+        players.forEach { PlayerIcon(it) }
+    }
+}
+
+@Composable
+private fun PlayerIcon(player: String) {
     val icon by dev.odinportal.lumen.home.images.rememberAppIcon(player)
     val shown = icon ?: return
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(8.su)
     androidx.compose.foundation.Image(
         shown,
         null,
-        modifier
+        Modifier
             .size(34.su)
             .clip(shape)
-            .border(Lumen.scale.strokeDp(1f), Lumen.colors.ink25, shape)
-            .testTag(switchPlayerTag(game.id)),
+            .border(Lumen.scale.strokeDp(1f), Lumen.colors.ink25, shape),
     )
 }
 

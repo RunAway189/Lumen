@@ -189,6 +189,30 @@ class RomMClient(private val config: RomMConfig) {
         return all
     }
 
+    /** The ROM [id] as the server has it now. */
+    fun rom(id: Int): RomMRom =
+        RomMApi.parseRoms("[${getText("/api/roms/$id")}]").first.firstOrNull() ?: throw RomMException("The server doesn't have that game any more.")
+
+    /**
+     * Deletes the ROM [id] from the server for good: its entry and its file (`POST /api/roms/delete`, checked in RomM 5.5.2).
+     * RomM keeps the saves it synced and links them again if the same file comes back.
+     */
+    fun delete(id: Int) {
+        val path = "/api/roms/delete"
+        val json = JSONObject().put("roms", JSONArray().put(id)).put("delete_from_fs", JSONArray().put(id)).toString()
+        val answer = request(path, json) { status, _, body ->
+            if (status == 401 || status == 403) throw RomMException("Your RomM sign-in can't delete games. It needs permission to modify ROMs.")
+            check(status, path)
+            String(readAll(body), Charsets.UTF_8)
+        }
+        val failed = try {
+            JSONObject(answer).let { (it.optJSONArray("failed_ids")?.length() ?: 0) > 0 || it.optInt("successful_items", 1) == 0 }
+        } catch (_: JSONException) {
+            false
+        }
+        if (failed) throw RomMException("The server couldn't delete the game.")
+    }
+
     /** Streams [rom]'s file to [sink], reporting bytes done of the total; RomM zips a game of several files. */
     fun download(rom: RomMRom, sink: (InputStream, Long) -> Unit) {
         val path = "/api/roms/${rom.id}/content/" + URLEncoder.encode(rom.fileName, "UTF-8").replace("+", "%20")
@@ -221,18 +245,27 @@ class RomMClient(private val config: RomMConfig) {
         }
     }
 
-    private fun <T> request(path: String, read: (Int, Long, InputStream) -> T): T {
+    /** GET, or POST with [json] as its body. */
+    private fun <T> request(path: String, json: String? = null, read: (Int, Long, InputStream) -> T): T {
         val url = base.resolve(base.path.trimEnd('/') + path)
-        return if (base.scheme == "https") httpsRequest(url, read) else plainRequest(url, read)
+        return if (base.scheme == "https") httpsRequest(url, json, read) else plainRequest(url, json, read)
     }
 
-    private fun <T> httpsRequest(url: URI, read: (Int, Long, InputStream) -> T): T {
+    private fun <T> httpsRequest(url: URI, json: String?, read: (Int, Long, InputStream) -> T): T {
         val connection = url.toURL().openConnection() as HttpURLConnection
         connection.connectTimeout = TIMEOUT_MS
         connection.readTimeout = READ_TIMEOUT_MS
         connection.setRequestProperty("Authorization", authorization)
         connection.setRequestProperty("Accept", "application/json, */*")
         try {
+            if (json != null) {
+                // a redirect would turn the POST into a GET
+                connection.instanceFollowRedirects = false
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+            }
             val status = connection.responseCode
             val body = if (status in 200..299) connection.inputStream else (connection.errorStream ?: InputStream.nullInputStream())
             return body.use { read(status, connection.contentLengthLong, it) }
@@ -245,7 +278,7 @@ class RomMClient(private val config: RomMConfig) {
     }
 
     /** HTTP/1.1 over a socket for a local server ([isLocal]), with redirects to the same kind of address followed. */
-    private fun <T> plainRequest(url: URI, read: (Int, Long, InputStream) -> T, redirects: Int = 0): T {
+    private fun <T> plainRequest(url: URI, json: String?, read: (Int, Long, InputStream) -> T, redirects: Int = 0): T {
         val host = url.host ?: throw RomMException("Enter the server's address, such as http://192.168.1.50:8080.")
         if (!isLocal(host)) throw RomMException("Use https:// for a server outside your home network.")
         val port = if (url.port > 0) url.port else 80
@@ -254,9 +287,11 @@ class RomMClient(private val config: RomMConfig) {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(host, port), TIMEOUT_MS)
                 socket.soTimeout = READ_TIMEOUT_MS
-                val head = "GET $target HTTP/1.1\r\nHost: $host:$port\r\nAuthorization: $authorization\r\n" +
+                val content = json?.toByteArray(Charsets.UTF_8)
+                val head = "${if (content != null) "POST" else "GET"} $target HTTP/1.1\r\nHost: $host:$port\r\nAuthorization: $authorization\r\n" +
+                    (content?.let { "Content-Type: application/json\r\nContent-Length: ${it.size}\r\n" }.orEmpty()) +
                     "Accept: application/json, */*\r\nUser-Agent: Lumen\r\nConnection: close\r\n\r\n"
-                socket.getOutputStream().apply { write(head.toByteArray(Charsets.ISO_8859_1)); flush() }
+                socket.getOutputStream().apply { write(head.toByteArray(Charsets.ISO_8859_1)); content?.let(::write); flush() }
                 val input = BufferedInputStream(socket.getInputStream())
                 val statusLine = readLine(input) ?: throw RomMException("The server didn't answer at ${config.address}.")
                 val status = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: throw RomMException("That address isn't a RomM server.")
@@ -267,9 +302,9 @@ class RomMClient(private val config: RomMConfig) {
                     val colon = line.indexOf(':')
                     if (colon > 0) headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
                 }
-                if (status in 300..399 && redirects < 3) {
+                if (status in 300..399 && json == null && redirects < 3) {
                     val location = headers["location"] ?: throw RomMException("The server answered $status.")
-                    return plainRequest(url.resolve(location), read, redirects + 1)
+                    return plainRequest(url.resolve(location), null, read, redirects + 1)
                 }
                 val length = headers["content-length"]?.toLongOrNull() ?: -1L
                 val body: InputStream = when {

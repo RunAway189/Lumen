@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import dev.odinportal.lumen.core.db.DiscoveredGameRow
 import dev.odinportal.lumen.core.db.GameEntity
 import dev.odinportal.lumen.core.db.GameWithStats
@@ -60,6 +61,8 @@ class AndroidLibraryRepository(
     familySteamGames: () -> List<OwnedSteamGame> = { emptyList() },
     /** Games on a RomM server for the Emulators tab ([dev.odinportal.lumen.core.romm.RomMLibrary.discover]). */
     serverGames: suspend (Map<String, Set<String>>) -> List<DiscoveredGame> = { emptyList() },
+    /** The same as the server last listed them ([dev.odinportal.lumen.core.romm.RomMLibrary.known]). */
+    knownServerGames: suspend (Map<String, Set<String>>) -> List<DiscoveredGame>? = { null },
 ) : LibraryRepository, HostLibrary {
     private val gameDao = database.gameDao()
     private val sources: List<LibrarySource> = sources ?: listOf(
@@ -67,7 +70,7 @@ class AndroidLibraryRepository(
         GameNativeSource(context, { settings.currentAppPreferences().gameNativeTreeUri }, ownedSteamGames, familySteamGames, gameNativeInstalls),
         MoonlightSource(context),
         DroidDeckSource(context, { settings.currentAppPreferences().droidDeckTreeUri }, ownedSteamGames),
-        EmulationSource(context, { settings.currentEmulatorChoices() }, serverGames) { settings.currentAppPreferences().romsTreeUris },
+        EmulationSource(context, { settings.currentEmulatorChoices() }, serverGames, knownServerGames) { settings.currentAppPreferences().romsTreeUris },
     )
     private val refreshMutex = Mutex()
     private val refreshRequests = Channel<Unit>(Channel.CONFLATED)
@@ -587,12 +590,17 @@ class AndroidLibraryRepository(
 
     private suspend fun refreshSource(source: LibrarySource): SourceRefreshResult {
         val discovered = try {
-            source.discover()
+            source.discover { early -> save(source, early) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             return SourceRefreshResult(source.source, 0, e.message ?: e.javaClass.simpleName)
         }
+        save(source, discovered)
+        return SourceRefreshResult(source.source, discovered.size, null, source.folderProblem)
+    }
+
+    private suspend fun save(source: LibrarySource, discovered: List<DiscoveredGame>) {
         val providerInstalled = source.providerPackage
             ?.let { Integrations.isInstalled(context.packageManager, it) }
             ?: true
@@ -602,7 +610,72 @@ class AndroidLibraryRepository(
         val now = clock()
         gameDao.replaceDiscovered(source.source.name, games.map { it.toRow(now) }, providerInstalled)
         if (source.source == GameSource.EMULATION) carryOverSwitchGames()
-        return SourceRefreshResult(source.source, discovered.size, null, source.folderProblem)
+    }
+
+    /** The files of the ROM [id] and their size; null when its file isn't there. */
+    suspend fun romFiles(id: String): RomFiles? = withContext(ioDispatcher) {
+        val sizes = romDocuments(id).map { documentSize(it) ?: 0L }
+        if (sizes.isEmpty()) null else RomFiles(sizes.size, sizes.sum())
+    }
+
+    private fun documentSize(uri: Uri): Long? = runCatching {
+        context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_SIZE), null, null, null)
+            ?.use { if (it.moveToFirst()) (if (it.isNull(0)) 0L else it.getLong(0)) else null }
+    }.getOrNull()
+
+    /** The ROM [id]'s own file first, then the ones it names beside it (a `.cue`'s tracks, a `.m3u`'s discs and their tracks). */
+    private suspend fun romDocuments(id: String): List<Uri> {
+        val extras = gameDao.emulationRows().firstOrNull { it.id == id }?.launchExtras ?: return emptyList()
+        val uri = extras[Emulation.EXTRA_DOCUMENT_URI]?.let(Uri::parse) ?: return emptyList()
+        val documentId = extras[Emulation.EXTRA_DOCUMENT_ID] ?: return emptyList()
+        if (documentSize(uri) == null) return emptyList()
+        val folder = documentId.substringBeforeLast('/', "").ifEmpty { return listOf(uri) }
+        val found = linkedMapOf(documentId.substringAfterLast('/') to uri)
+        var look = found.keys.toList()
+        while (look.isNotEmpty()) {
+            val next = mutableListOf<String>()
+            for (name in look) {
+                val text = if (RomFiles.isSheet(name)) readSheet(found.getValue(name)) else ""
+                for (other in RomFiles.beside(name, text)) {
+                    if (other in found || found.size >= MAX_ROM_FILES) continue
+                    val otherUri = DocumentsContract.buildDocumentUriUsingTree(uri, "$folder/$other")
+                    if (documentSize(otherUri) == null) continue
+                    found[other] = otherUri
+                    next += other
+                }
+            }
+            look = next
+        }
+        return found.values.toList()
+    }
+
+    private fun readSheet(uri: Uri): String = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { String(it.readNBytes(MAX_SHEET_BYTES), Charsets.UTF_8) }
+    }.getOrNull().orEmpty()
+
+    /**
+     * Deletes the ROM [id]'s files from this device, for good. What was played, the favourite and the name stay with the
+     * game: they are back when its file is, and a Switch game's go to its compiled version ([carryOverSwitchGames]). False
+     * when its file couldn't be deleted (Lumen may not write in its folder): then nothing was. A game compiled by Peanuts
+     * Native is Peanuts' to delete, with the rest it keeps.
+     */
+    suspend fun deleteRom(id: String): Boolean {
+        val deleted = withContext(ioDispatcher) {
+            val extras = gameDao.emulationRows().firstOrNull { it.id == id }?.launchExtras ?: return@withContext false
+            if (Emulation.isPeanutsGame(extras)) return@withContext false
+            val documents = romDocuments(id)
+            val own = documents.firstOrNull() ?: return@withContext false
+            deleteDocument(own).also { if (it) documents.drop(1).forEach(::deleteDocument) }
+        }
+        if (deleted) refresh()
+        return deleted
+    }
+
+    private fun deleteDocument(uri: Uri): Boolean = try {
+        DocumentsContract.deleteDocument(context.contentResolver, uri)
+    } catch (_: Exception) {
+        // no write access, or the file is gone already
+        false
     }
 
     /**
@@ -670,6 +743,8 @@ class AndroidLibraryRepository(
     )
 
     companion object {
+        private const val MAX_ROM_FILES = 200
+        private const val MAX_SHEET_BYTES = 64 * 1024
         private const val ES_DE_LABEL = "ES-DE"
         private const val MAX_GAMELIST_BYTES = 32 * 1024 * 1024
 

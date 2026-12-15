@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -357,6 +358,101 @@ class AndroidLibraryRepositoryTest {
         repo.refresh()
         withTimeout(5_000) { repo.games.first { it.has("rom:dump") } }
         Unit
+    }
+
+    /** Delete takes the sheet's tracks with it, nothing of another game, and nothing at all without write access (user, 2026-12-14). */
+    @Test
+    fun aRomIsDeletedWithTheFilesItNames() = runBlocking {
+        val files = org.robolectric.Robolectric.setupContentProvider(FakeDocuments::class.java, "test.docs")
+        val folder = "card:ROMs/psx"
+        val tree = DocumentsContract.buildTreeDocumentUri("test.docs", "card:ROMs")
+        fun game(name: String, system: String = "psx", path: String = folder) = discovered("rom:$name", name, GameSource.EMULATION).copy(
+            launchExtras = mapOf(
+                Emulation.EXTRA_SYSTEM to system,
+                Emulation.EXTRA_DOCUMENT_ID to "$path/$name",
+                Emulation.EXTRA_DOCUMENT_URI to DocumentsContract.buildDocumentUriUsingTree(tree, "$path/$name").toString(),
+            ),
+        )
+        val playlist = game("Crash.m3u")
+        val compiled = game("Odyssey.nup", "switch", "card:Peanuts Native/0100000000010000")
+        files.texts["$folder/Crash.m3u"] = "#EXTM3U\nCrash (Disc 1).cue\n../snes/Other.sfc\n"
+        files.texts["$folder/Crash (Disc 1).cue"] = "FILE \"Crash (Track 1).bin\" BINARY\n  TRACK 01 MODE2/2352\nFILE \"Gone.bin\" BINARY\n"
+        listOf("Crash.m3u" to 1L, "Crash (Disc 1).cue" to 2L, "Crash (Track 1).bin" to 100L, "Crash Bash.chd" to 50L).forEach { (name, size) -> files.sizes["$folder/$name"] = size }
+        files.sizes["card:ROMs/snes/Other.sfc"] = 7L
+        files.sizes["card:Peanuts Native/0100000000010000/Odyssey.nup"] = 9L
+        val roms = FakeSource(GameSource.EMULATION)
+        roms.games = listOf(playlist, compiled)
+        val repo = repository(listOf(roms))
+        repo.refresh()
+
+        assertEquals(RomFiles(3, 103L), repo.romFiles(playlist.id))
+        files.deletable = false
+        assertFalse("no write access", repo.deleteRom(playlist.id))
+        assertEquals(6, files.sizes.size)
+        files.deletable = true
+        assertFalse("Peanuts' own game", repo.deleteRom(compiled.id))
+        assertFalse("not a ROM", repo.deleteRom("rom:nothing"))
+        assertEquals(6, files.sizes.size)
+        assertTrue(repo.deleteRom(playlist.id))
+        assertEquals(setOf("$folder/Crash Bash.chd", "card:ROMs/snes/Other.sfc", "card:Peanuts Native/0100000000010000/Odyssey.nup"), files.sizes.keys)
+        assertNull("gone already", repo.romFiles(playlist.id))
+    }
+
+    @Test
+    fun aSheetNamesOnlyFilesBesideIt() {
+        assertEquals(listOf("a b.bin", "c.bin"), RomFiles.beside("g.cue", "FILE \"a b.bin\" BINARY\r\nfile c.bin BINARY\nFILE \"../x.bin\" BINARY\nFILE \"/sdcard/y.bin\" BINARY"))
+        assertEquals(listOf("track01.bin", "track 02.raw"), RomFiles.beside("disc.gdi", "2\n1 0 4 2352 track01.bin 0\n2 600 0 2352 \"track 02.raw\" 0"))
+        assertEquals(listOf("g.img", "g.sub"), RomFiles.beside("g.ccd", ""))
+        assertEquals(emptyList<String>(), RomFiles.beside("g.chd", "FILE a"))
+    }
+
+    /** What is on the device shows before the server has answered (user, 2026-12-15). */
+    @Test
+    fun whatIsKnownShowsBeforeTheNetworkAnswers() = runBlocking {
+        val server = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val here = discovered("rom:here", "Here", GameSource.EMULATION)
+        val late = discovered("romm:late", "Late", GameSource.EMULATION)
+        val roms = object : LibrarySource {
+            override val source = GameSource.EMULATION
+            override val providerPackage: String? = null
+            override suspend fun discover() = listOf(here, late)
+            override suspend fun discover(early: suspend (List<DiscoveredGame>) -> Unit): List<DiscoveredGame> {
+                early(listOf(here))
+                server.await()
+                return discover()
+            }
+        }
+        val repo = repository(listOf(roms))
+        val refresh = scope.launch { repo.refresh() }
+        assertEquals(listOf("rom:here"), repo.games.awaitSize(1).map { it.id })
+        server.complete(Unit)
+        refresh.join()
+        assertEquals(setOf("rom:here", "romm:late"), repo.games.awaitSize(2).map { it.id }.toSet())
+    }
+
+    /** Documents by id with their size, deleted through [android.provider.DocumentsContract]. */
+    class FakeDocuments : android.content.ContentProvider() {
+        val sizes = mutableMapOf<String, Long>()
+        val texts = mutableMapOf<String, String>()
+        var deletable = true
+        override fun onCreate() = true
+        override fun openFile(uri: android.net.Uri, mode: String): android.os.ParcelFileDescriptor {
+            val file = java.io.File.createTempFile("sheet", null).apply { writeText(texts.getValue(uri.lastPathSegment!!)) }
+            return android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+        override fun query(uri: android.net.Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?) =
+            android.database.MatrixCursor(arrayOf("_size")).also { cursor -> sizes[uri.lastPathSegment]?.let { cursor.addRow(arrayOf(it)) } }
+        override fun call(method: String, arg: String?, extras: android.os.Bundle?): android.os.Bundle {
+            if (!deletable) throw SecurityException("read only")
+            @Suppress("DEPRECATION")
+            val uri = extras?.getParcelable<android.net.Uri>("uri")
+            sizes.remove(uri?.lastPathSegment)
+            return android.os.Bundle()
+        }
+        override fun getType(uri: android.net.Uri): String? = null
+        override fun insert(uri: android.net.Uri, values: android.content.ContentValues?): android.net.Uri? = null
+        override fun delete(uri: android.net.Uri, selection: String?, args: Array<String>?) = 0
+        override fun update(uri: android.net.Uri, values: android.content.ContentValues?, selection: String?, args: Array<String>?) = 0
     }
 
     private fun repository(sources: List<LibrarySource> = listOf(native, gameNative)) = AndroidLibraryRepository(

@@ -60,6 +60,38 @@ class GameOptionsLayoutTest {
         settle()
     }
 
+    /** A Switch game as a dump and compiled has a row for each app in Delete; the dump's asks first (user, 2026-12-14). */
+    @Test
+    fun aSwitchGameInTwoVersionsCanLoseOne() {
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        fun switch(index: Int, app: String, document: String) = fakeGame(index, GameSource.EMULATION).copy(
+            packageName = app, installState = InstallState.INSTALLED, launchExtras = mapOf("system" to "switch", "document_id" to document),
+        )
+        val dump = switch(1, "dev.eden.eden_emulator", "SD:ROMs/switch/DK [01009D901BC56000].xci")
+        val compiled = switch(2, "dev.nxnative.android.peanuts", "SD:Peanuts Native/01009D901BC56000/DK.nup")
+        val shell = FakeShell(games = listOf(dump, compiled), scope = scope)
+        val controller = ShellController(shell.deps, startWithOnboarding = false)
+        router = InputRouter(scope, swapConfirmBack = { false })
+        router.sink = controller
+        compose.setContent { LumenShell(controller, systemReducedMotion = true) }
+        compose.runOnUiThread { controller.navigate(Destination.GameOptions(dump.id)) }
+        settle()
+        val row = rows().indexOfFirst { node -> texts(node).any { it == "Delete…" } }
+        assertTrue(row >= 0)
+        assertTrue("Hidden and Delete are enough for a ROM", rows().none { node -> texts(node).any { it == "Remove from library" } })
+        repeat(row) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
+        press(KeyEvent.KEYCODE_BUTTON_A)
+        val versions = rows().map { texts(it).first() }
+        assertEquals(listOf("Peanuts Native version", "Eden version"), versions)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        press(KeyEvent.KEYCODE_BUTTON_A)
+        assertEquals("Delete from this device?", controller.dialog?.title)
+        assertTrue(shell.library.deletedRoms.isEmpty())
+    }
+
+    private fun texts(node: SemanticsNode): List<String> =
+        node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.children.flatMap(::texts)
+
     @After
     fun tearDown() {
         if (!::router.isInitialized) return

@@ -81,7 +81,10 @@ import dev.odinportal.lumen.home.theme.LumenShapes
  */
 @Composable
 fun AppsScreen(controller: ShellController, entry: BackStackEntry) {
-    val apps by produceState<List<InstalledApp>?>(null) {
+    // read again on every return: an app may have been installed or removed meanwhile
+    var returns by remember { mutableIntStateOf(0) }
+    OnResume { returns++ }
+    val apps by produceState<List<InstalledApp>?>(null, returns) {
         value = withContext(Dispatchers.IO) { controller.deps.systemActions.installedApps() }
     }
     val all = apps.orEmpty()

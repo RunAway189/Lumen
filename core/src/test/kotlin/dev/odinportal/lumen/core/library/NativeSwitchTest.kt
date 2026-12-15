@@ -4,6 +4,7 @@ import android.net.Uri
 import dev.odinportal.lumen.core.romm.RomMApi
 import dev.odinportal.lumen.core.romm.RomMRom
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -170,5 +171,16 @@ class NativeSwitchTest {
         assertEquals("Peanuts was uninstalled", 3, kept())
         assertEquals("Eden plays the dump", 2, kept(Emulation.PEANUTS_NATIVE, "dev.eden.eden_emulator"))
         assertEquals(1, kept(Emulation.PEANUTS_NATIVE))
+    }
+
+    /** What Peanuts Native is known to play, by title ID, on Switch only (user, 2026-12-14). */
+    @Test
+    fun peanutsSupportsTheGamesOfItsList() {
+        fun extras(system: String, file: String) = mapOf(Emulation.EXTRA_SYSTEM to system, Emulation.EXTRA_DOCUMENT_ID to "card:ROMs/$system/$file")
+        assertTrue(Emulation.peanutsSupports(extras("switch", "Donkey Kong Country Returns HD [01009D901BC56000] [v65536].xci")))
+        assertTrue(Emulation.peanutsSupports(extras("switch", "x [01009d901bc56000].nsp")))
+        assertFalse(Emulation.peanutsSupports(extras("switch", "Mario Party Superstars [01006FE013472000].nsp")))
+        assertFalse(Emulation.peanutsSupports(extras("switch", "No title.nsp")))
+        assertFalse(Emulation.peanutsSupports(extras("switch2", "x [01009D901BC56000].nup")))
     }
 }

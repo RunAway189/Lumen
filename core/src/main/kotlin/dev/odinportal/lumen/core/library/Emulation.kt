@@ -386,6 +386,18 @@ object Emulation {
         launchExtras[EXTRA_SYSTEM] in SWITCHES &&
             fileNameOf(launchExtras[EXTRA_DOCUMENT_ID])?.substringAfterLast('.', "")?.lowercase() in COMPILED_TYPES
 
+    /** Whether a library game is one Peanuts Native compiled: its files are Peanuts' to delete. */
+    fun isPeanutsGame(launchExtras: Map<String, String>): Boolean = launchExtras[EXTRA_SYSTEM] == SWITCH && isCompiledSwitchGame(launchExtras)
+
+    /** Whether a library game is the dump of a Switch game on this device, which Peanuts Native could compile. */
+    fun isSwitchDump(game: GameEntry): Boolean =
+        game.source == GameSource.EMULATION && game.installState != InstallState.NOT_INSTALLED && game.launchExtras[EXTRA_SYSTEM] == SWITCH &&
+            game.launchExtras[EXTRA_DOCUMENT_ID] != null && !isCompiledSwitchGame(game.launchExtras)
+
+    /** Whether Peanuts Native is known to play the game of these launch data ([PeanutsGames]). */
+    fun peanutsSupports(launchExtras: Map<String, String>): Boolean =
+        switchGameKey(launchExtras)?.substringAfter("$SWITCH:", "")?.let(PeanutsGames::supports) == true
+
     /** The title ID in a Peanuts frontend entry's name (`Game [0100F43008C44000].nutshell`), or null. */
     fun nutshellTitleId(path: String): String? {
         if (!path.endsWith(".nutshell", ignoreCase = true)) return null
@@ -481,13 +493,17 @@ class EmulationSource(
     private val choicesProvider: suspend () -> EmulatorChoices = { EmulatorChoices() },
     /** Games on a server (RomM, [dev.odinportal.lumen.core.romm.RomMLibrary]), given the ROMs folder's file names by system. */
     private val serverGames: suspend (Map<String, Set<String>>) -> List<DiscoveredGame> = { emptyList() },
+    /** [serverGames] as the server last listed them, without asking it; null before it did. */
+    private val knownServerGames: suspend (Map<String, Set<String>>) -> List<DiscoveredGame>? = { null },
     /** The ROMs folder and the other folders read for ROMs (tree URIs), the ROMs folder first. */
     private val treeUrisProvider: suspend () -> List<String>,
 ) : LibrarySource {
     override val source = GameSource.EMULATION
     override val providerPackage: String? = null
 
-    override suspend fun discover(): List<DiscoveredGame> {
+    override suspend fun discover(): List<DiscoveredGame> = discover {}
+
+    override suspend fun discover(early: suspend (List<DiscoveredGame>) -> Unit): List<DiscoveredGame> {
         val trees = treeUrisProvider().map { SafTree(context, Uri.parse(it)) }
         if (trees.isEmpty()) return serverGames(emptyMap())
         trees.firstOrNull { !it.hasReadGrant() }?.let { lost ->
@@ -508,6 +524,8 @@ class EmulationSource(
         val local = games.groupBy({ it.launchExtras[Emulation.EXTRA_SYSTEM].orEmpty() }) {
             Emulation.fileNameOf(it.launchExtras[Emulation.EXTRA_DOCUMENT_ID]).orEmpty().lowercase()
         }.mapValues { it.value.toSet() }
+        // a file added or deleted shows at once: the server's list can take a while (user, 2026-12-15)
+        knownServerGames(local)?.let { early(oncePerSwitchTitle(games + it, compiled)) }
         return oncePerSwitchTitle(games + serverGames(local), compiled)
     }
 
