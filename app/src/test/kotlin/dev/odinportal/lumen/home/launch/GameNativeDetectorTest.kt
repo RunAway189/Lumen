@@ -12,6 +12,8 @@ import dev.odinportal.lumen.home.fakes.fakeGame
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -110,6 +112,32 @@ class GameNativeDetectorTest {
         store.scanAttempted(now)
         now += 7 * 60 * 60 * 1000L
         assertFalse(detector.autoScanDue())
+    }
+
+    /** Lumen first tried before the player had signed in to GameNative, and never again (user, 2026-12-15). */
+    @Test
+    fun outOfTriesItReadsOnceGameNativeHasShownItsGames() {
+        repeat(3) { store.scanAttempted(now) }
+        now += 7 * 60 * 60 * 1000L
+        assertFalse(detector.autoScanDue())
+        detector.sighted(listOf(GnSighting(620, false, GnSighting.Why.LIBRARY_CARD)))
+        assertTrue("signed in since", detector.autoScanDue())
+        store.scanAttempted(now)
+        now += 7 * 60 * 60 * 1000L
+        assertFalse("not again for the same sighting", detector.autoScanDue())
+    }
+
+    @Test
+    fun gameNativesNotInstalledMessageIsARefusedLaunch() {
+        val refused = mutableListOf<Int>()
+        val watching = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        watching.launch { detector.refusedLaunches.collect { refused += it } }
+        detector.sighted(listOf(GnSighting(620, false, GnSighting.Why.LIBRARY_CARD)))
+        assertTrue(refused.isEmpty())
+        detector.sighted(listOf(GnSighting(620, false, GnSighting.Why.NOT_INSTALLED_DIALOG)))
+        assertEquals(listOf(620), refused)
+        assertEquals(false, verdict(620)?.installed)
+        watching.cancel()
     }
 
     @Test

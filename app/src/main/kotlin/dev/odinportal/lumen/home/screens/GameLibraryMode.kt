@@ -417,7 +417,7 @@ private fun LibraryTile(
             ),
     ) {
         val px = decodePx(scale, tileSu, 1f)
-        val notInstalled = dimNotInstalled && game.entry.installState == InstallState.NOT_INSTALLED
+        val notInstalled = dimNotInstalled && game.entry.installState != InstallState.INSTALLED
         ArtOrGeneratedCover(
             game,
             game.tileArt,

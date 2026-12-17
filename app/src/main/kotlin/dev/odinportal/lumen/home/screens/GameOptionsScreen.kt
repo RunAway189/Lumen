@@ -118,6 +118,7 @@ internal enum class OptionLevel(val title: String) {
     CORE("Core"),
     RUNNER("Play with"),
     SOURCES("Play on"),
+    OPEN_IN("Open in"),
     DELETE("Delete"),
     COLLECTIONS("Collections and platform"),
     PLATFORM("Platform"),
@@ -142,7 +143,7 @@ internal fun optionTitle(gameTitle: String, levels: List<OptionLevel>): String =
  * (a switch flips in place, a row with a chevron opens its level), B steps back a level, then leaves.
  */
 @Composable
-fun GameOptionsScreen(controller: ShellController, entry: BackStackEntry, gameId: String, playWith: Boolean = false, playOn: Boolean = false) {
+fun GameOptionsScreen(controller: ShellController, entry: BackStackEntry, gameId: String, playWith: Boolean = false, playOn: Boolean = false, openIn: Boolean = false) {
     val deps = controller.deps
     val games by deps.library.games.collectAsStateWithLifecycle()
     val hidden by deps.libraryActions.hiddenGames.collectAsStateWithLifecycle()
@@ -166,6 +167,7 @@ fun GameOptionsScreen(controller: ShellController, entry: BackStackEntry, gameId
         ),
     ) {
         when {
+            openIn -> mutableStateListOf(OptionLevel.OPEN_IN)
             playOn -> mutableStateListOf(OptionLevel.MAIN, OptionLevel.SOURCES)
             playWith && game.source == GameSource.EMULATION -> mutableStateListOf(OptionLevel.MAIN, OptionLevel.EMULATOR)
             else -> mutableStateListOf(OptionLevel.MAIN)
@@ -184,6 +186,7 @@ fun GameOptionsScreen(controller: ShellController, entry: BackStackEntry, gameId
         OptionLevel.CORE -> coreOptions(controller, game, emulatorChoices.gameCores[game.id])
         OptionLevel.RUNNER -> emulatorChoices.runners.let { runnerOptions(controller, game, games) }
         OptionLevel.SOURCES -> sourceOptions(controller, game, games)
+        OptionLevel.OPEN_IN -> openInOptions(controller, game)
         OptionLevel.DELETE -> {
             // the server is asked while its rows wait; null: not yet
             val server by androidx.compose.runtime.produceState<ServerCopy?>(null, game.id) { value = ServerCopy(controller.serverCopy(game)) }
@@ -785,6 +788,18 @@ private const val OPTIONS_FADE_SU = 64f
 /** The game's logo in place of its name on the main list: at most this tall and wide. */
 private const val LOGO_HEIGHT_SU = 96f
 private const val LOGO_WIDTH_SU = 480f
+
+/** Open in: each source the game is in, the best place to play first; A shows that copy in its source's tab. */
+private fun openInOptions(controller: ShellController, game: GameEntry): List<GameOption> =
+    controller.placesToOpen(game).map { copy ->
+        val note = when {
+            copy.hostOffline -> "PC is off"
+            copy.installState == InstallState.INSTALLED -> "Installed"
+            copy.installState == InstallState.NOT_INSTALLED -> "Not installed"
+            else -> null
+        }
+        GameOption(copy.source.label(), note, LumenIcon.COLLECTION) { controller.showGameInItsTab(copy) }
+    }
 
 /** Play on: each source (a Switch game's emulator) the game is in, the best place to play first; A starts that copy. */
 private fun sourceOptions(controller: ShellController, game: GameEntry, library: List<GameEntry>): List<GameOption> =

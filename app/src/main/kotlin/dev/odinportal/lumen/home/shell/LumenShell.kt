@@ -300,7 +300,7 @@ private fun DestinationHost(controller: ShellController, saveableStateHolder: Sa
                 Destination.SteamSignIn -> SteamSignInScreen(controller, entry)
                 Destination.SteamProfileSignIn -> SteamSignInScreen(controller, entry, forProfile = true)
                 is Destination.NotInstalled -> NotInstalledScreen(controller, entry, destination.gameId)
-                is Destination.GameOptions -> GameOptionsScreen(controller, entry, destination.gameId, playWith = destination.playWith, playOn = destination.playOn)
+                is Destination.GameOptions -> GameOptionsScreen(controller, entry, destination.gameId, playWith = destination.playWith, playOn = destination.playOn, openIn = destination.openIn)
                 is Destination.Achievements -> AchievementsScreen(controller, entry, destination.gameId)
                 Destination.Search -> SearchScreen(controller, entry)
                 Destination.Apps -> AppsScreen(controller, entry)

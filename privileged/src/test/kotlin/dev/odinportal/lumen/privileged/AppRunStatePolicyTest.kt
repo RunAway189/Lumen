@@ -82,6 +82,15 @@ class AppRunStatePolicyTest {
         assertEquals(false to false, AppRunStatePolicy.processFlags(mapOf(0 to ("com.retroarch" to 10_300)), "com.retroarch", 10_300))
     }
 
+    /** "Close the game first" with no game open: GameNative reads its own log all the time (user, 2026-12-15). */
+    @Test
+    fun theLogAnAppReadsIsNoGameOfIts() {
+        val idle = mapOf(900 to ("app.gamenative" to 10_113), 901 to ("logcat" to 10_113), 902 to ("/system/bin/logcat" to 10_113))
+        assertEquals(true to false, AppRunStatePolicy.processFlags(idle, "app.gamenative", 10_113))
+        val playing = idle + (903 to ("wine64-preloader" to 10_113))
+        assertEquals(true to true, AppRunStatePolicy.processFlags(playing, "app.gamenative", 10_113))
+    }
+
     @Test
     fun repliesRoundTrip() {
         for (task in listOf(false, true)) {

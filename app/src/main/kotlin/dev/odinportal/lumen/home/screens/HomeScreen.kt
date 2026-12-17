@@ -213,6 +213,13 @@ enum class SourceTab(override val label: String, val source: GameSource?) : Home
  */
 fun oneCopyIn(tab: HomeTab): Boolean = tab == SourceTab.ALL || tab == SourceTab.EMULATION || tab is PlatformTab
 
+/**
+ * [games] with the play history [tab] goes by: a source's own tab counts only what was played from that source (a game
+ * played in DroidDeck isn't Recently played in GameNative's tab); tabs showing one copy per game count every copy's.
+ */
+fun withTabHistory(games: List<GameView>, tab: HomeTab): List<GameView> =
+    if (oneCopyIn(tab)) games else games.map { if (it.entry.ownHistory == null) it else it.copy(entry = it.entry.withOwnHistory()) }
+
 fun oneCopyPerGame(games: List<GameView>): List<GameView> {
     val keep = GameCopies.groups(games.map { it.entry }).mapTo(HashSet()) { group -> group.minWith(GameCopies.order).id }
     return games.filter { it.entry.id in keep }
@@ -489,17 +496,18 @@ fun HomeScreen(controller: ShellController, entry: BackStackEntry) {
     var droppedMove by remember { mutableStateOf<RowMove?>(null) }
     LaunchedEffect(gamePins, cardOrder) { droppedMove = null }
     // (collections too: a collection's filter stays the same row whatever it holds, but its games change)
-    val rowGames = remember(views, tab, mode, filter, collections, spotlightOrder, collectionOrder, gamePins, offHomeIds, pinnedApps) {
-        val inTab = views.filter { tab.shows(it.entry, pinnedApps) && filter.matches(it) && onHome(it.id, tab, filter, offHomeIds) }
+    val tabViews = remember(views, tab) { withTabHistory(views, tab) }
+    val rowGames = remember(tabViews, tab, mode, filter, collections, spotlightOrder, collectionOrder, gamePins, offHomeIds, pinnedApps) {
+        val inTab = tabViews.filter { tab.shows(it.entry, pinnedApps) && filter.matches(it) && onHome(it.id, tab, filter, offHomeIds) }
         filter.order(homeOrder(if (oneCopyIn(tab)) oneCopyPerGame(inTab) else inTab, mode, spotlightOrder, collectionOrder, gamePins))
     }
     val arranging = rowMove ?: droppedMove
     // the Library layout's tabs: how many games each filter shows in this source
-    val filterCounts = remember(views, tab, filters, collections, mode, offHomeIds, pinnedApps) {
+    val filterCounts = remember(tabViews, tab, filters, collections, mode, offHomeIds, pinnedApps) {
         if (mode != HomeMode.LIBRARY) {
             emptyList()
         } else {
-            val inTab = views.filter { tab.shows(it.entry, pinnedApps) }.let { if (oneCopyIn(tab)) oneCopyPerGame(it) else it }
+            val inTab = tabViews.filter { tab.shows(it.entry, pinnedApps) }.let { if (oneCopyIn(tab)) oneCopyPerGame(it) else it }
             filters.map { f -> inTab.count { f.matches(it) && onHome(it.id, tab, f, offHomeIds) } }
         }
     }
@@ -670,11 +678,25 @@ fun HomeScreen(controller: ShellController, entry: BackStackEntry) {
 
     // A game picked in search: shown in the row, in All with no filter if this tab or filter hides it.
     val wanted = controller.gameToShow
-    LaunchedEffect(wanted, games) {
+    val wantedTab = controller.tabToShow
+    LaunchedEffect(wanted, wantedTab, games) {
         val id = wanted ?: return@LaunchedEffect
         // Art Book shows the game in its browse view
         if (chosenMode == HomeMode.ART_BOOK) artBookBrowsing = true
+        // Open in: the source the player picked there, all its games
+        val target = wantedTab?.let { name -> tabs.firstOrNull { it.name == name } }
+        if (target != null && tab != target) {
+            tabName = target.name
+            deps.preferences.setLastHomeTab(target.name)
+            filterKey = HomeFilter.ALL.key
+            return@LaunchedEffect
+        }
         val game = games.firstOrNull { it.id == id }
+        if (game == null && target != null) {
+            // a filter hides it, else the tab doesn't hold it: All then
+            if (filter != HomeFilter.ALL) filterKey = HomeFilter.ALL.key else controller.tabNotShown()
+            return@LaunchedEffect
+        }
         if (game == null) {
             if (tab != SourceTab.ALL || filter != HomeFilter.ALL) {
                 tabName = SourceTab.ALL.name

@@ -14,6 +14,9 @@ interface GnNode {
     val isSelected: Boolean
     val isScrollable: Boolean
 
+    /** A list or grid, also one whose items all fit on screen: that one doesn't scroll. */
+    val isList: Boolean get() = isScrollable
+
     /** Where it is drawn: its top and left edge on screen. */
     val top: Int
     val left: Int
@@ -38,6 +41,7 @@ class AccessibilityGnNode(private val node: AccessibilityNodeInfo) : GnNode {
     override val isClickable: Boolean get() = node.isClickable
     override val isSelected: Boolean get() = node.isSelected
     override val isScrollable: Boolean get() = node.isScrollable
+    override val isList: Boolean get() = node.isScrollable || node.collectionInfo != null
     private val bounds: android.graphics.Rect by lazy { android.graphics.Rect().also(node::getBoundsInScreen) }
     override val top: Int get() = bounds.top
     override val left: Int get() = bounds.left
@@ -214,7 +218,7 @@ object GameNativeScreens {
 
     /**
      * The game cards of GameNative's library on screen, in reading order (the tree doesn't keep it) (v1.4.x `LibraryGridCard`/`LibraryListCard`): a clickable node
-     * straight under a scrolling list, holding the game's title (its first text with a letter) and at least one more
+     * straight under a list, holding the game's title (its first text with a letter) and at least one more
      * text (the card's stats or subtitle; a tab of the tab row has only its label). The card is installed when one of its
      * nodes is described as GameNative's "Installed" check.
      */
@@ -224,7 +228,7 @@ object GameNativeScreens {
     private fun cardNodes(nodes: List<GnFlat>, labels: GameNativeLabels): List<Pair<GnFlat, GnCard>> {
         val inside = LinkedHashMap<GnFlat, MutableList<GnFlat>>()
         for (flat in nodes) {
-            if (flat.isClickable && flat.parent?.node?.isScrollable == true) inside.getOrPut(flat) { ArrayList() }
+            if (flat.isClickable && flat.parent?.node?.isList == true) inside.getOrPut(flat) { ArrayList() }
         }
         if (inside.isEmpty()) return emptyList()
         for (flat in nodes) {
@@ -240,9 +244,30 @@ object GameNativeScreens {
         }.sortedWith(compareBy({ it.first.node.top }, { it.first.node.left }))
     }
 
-    /** The scrolling list or grid holding the cards: the scrollable parent of the most cards (not the tab row). */
+    /** The list or grid holding the cards: the parent of the most cards (not the tab row). */
     fun cardContainer(nodes: List<GnFlat>, labels: GameNativeLabels): GnNode? =
         cardNodes(nodes, labels).mapNotNull { it.first.parent }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key?.node
+
+    /** The one card on screen of the game [title], its marks and punctuation aside; null when none or several are. */
+    fun cardOf(nodes: List<GnFlat>, labels: GameNativeLabels, title: String): GnNode? {
+        val wanted = TitleMatcher.compact(title).ifEmpty { return null }
+        return cardNodes(nodes, labels).filter { TitleMatcher.compact(it.second.title) == wanted }.singleOrNull()?.first?.node
+    }
+
+    /** Install on the page of the game [title]; null on any other screen, and when the page offers Play. */
+    fun installButton(nodes: List<GnFlat>, labels: GameNativeLabels, title: String): GnNode? {
+        if (!isPageOf(nodes, labels, title) || nodes.any { GameNativeLabels.label(it.text) in labels.play }) return null
+        return nodes.asSequence()
+            .filter { GameNativeLabels.label(it.text) in labels.install }
+            .firstNotNullOfOrNull { word -> generateSequence(word) { it.parent }.take(CARD_DEPTH).firstOrNull { it.isClickable } }
+            ?.node
+    }
+
+    /** Whether the window is the page of the game [title]. */
+    fun isPageOf(nodes: List<GnFlat>, labels: GameNativeLabels, title: String): Boolean {
+        val wanted = TitleMatcher.compact(title)
+        return wanted.isNotEmpty() && isGamePage(nodes, labels) && nodes.any { TitleMatcher.compact(it.text) == wanted }
+    }
 
     private const val CARD_DEPTH = 4
 }

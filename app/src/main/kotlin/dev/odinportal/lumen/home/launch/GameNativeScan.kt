@@ -4,8 +4,9 @@ package dev.odinportal.lumen.home.launch
  * The read of GameNative's library, one [step] per look at its windows (every [LOOK_EVERY_MS]):
  * 1. wait for the library's game cards (stepping Back from a game's page at most [MAX_BACKS] times);
  * 2. read every card on screen, its title and whether it carries GameNative's Installed check, scrolling the list forward
- *    until it ends (GameNative has no Installed tab: the check on each card is what says it), or until the installed
- *    games, listed first by GameNative's default sort, are [PAST_INSTALLED_SCREENS] screens behind;
+ *    until it ends (GameNative has no Installed tab: the check on each card is what says it), or in a very long
+ *    library (after [READ_ON_MS]) the installed games, listed first by GameNative's default sort, are
+ *    [PAST_INSTALLED_SCREENS] screens behind;
  * 3. scroll the list back to its top, where the player left it, and finish.
  * Scrolling is the only thing Lumen does in GameNative: it never presses a tab, a card or a button. It gives up at once on
  * a dialog with buttons (sign-in, save conflict, anything: none is ever pressed), when the library goes away mid-read, or
@@ -42,8 +43,8 @@ class GameNativeScan(private val labels: GameNativeLabels, private val startedAt
     private var emptySince: Long? = null
     private var backScrolls = 0
 
-    // GameNative lists installed games first unless the player picked another sort: once the installed ones are behind,
-    // the rest needn't be read (games not seen keep what Lumen knew)
+    // GameNative lists installed games first unless the player picked another sort: once the installed ones are behind, the
+    // rest of a very long library needn't be read (games not seen keep what Lumen knew)
     private var sawNotInstalled = false
     private var installedAfterNot = false
     private var screensWithoutInstalled = 0
@@ -104,7 +105,10 @@ class GameNativeScan(private val labels: GameNativeLabels, private val startedAt
         if (sawNotInstalled) {
             if (cards.none { it.installed }) screensWithoutInstalled++ else screensWithoutInstalled = 0
         }
-        if (!installedAfterNot && screensWithoutInstalled >= PAST_INSTALLED_SCREENS) return startRestoring()
+        // a very long library isn't kept on screen for games that can only be not installed
+        val longRead = at - startedAt > READ_ON_MS
+        if (longRead && installed.isNotEmpty() && !installedAfterNot && screensWithoutInstalled >= PAST_INSTALLED_SCREENS) return startRestoring()
+        if (longRead && at - startedAt > READ_AT_MOST_MS) return startRestoring()
         if (seen.size > lastCount) quietScrolls = 0 else quietScrolls++
         lastCount = seen.size
         if (listEnded || quietScrolls >= MAX_QUIET_SCROLLS) return startRestoring()
@@ -137,6 +141,12 @@ class GameNativeScan(private val labels: GameNativeLabels, private val startedAt
     companion object {
         const val LOOK_EVERY_MS = 300L
         const val TIMEOUT_MS = 90_000L
+
+        /** How long the read goes on past the installed games, so the others are known not installed too. */
+        const val READ_ON_MS = 30_000L
+
+        /** The read stops here with what it saw, leaving time to put the list back. */
+        const val READ_AT_MOST_MS = 60_000L
         const val SETTLE_MS = 700L
         const val SCROLL_SETTLE_MS = 450L
         const val EMPTY_WAIT_MS = 3_000L

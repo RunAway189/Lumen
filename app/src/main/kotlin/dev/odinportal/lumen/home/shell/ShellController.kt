@@ -410,6 +410,7 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
         }
         deps.gamePause.onSwitchRequested = { id -> deps.scope.launch { restore.join(); switchFromPanel(id) } }
         deps.frontSignals.onGameWindowChanged = ::onGameWindowChanged
+        deps.scope.launch { deps.gameNativeDetection.refusedLaunches.collect(::launchRefused) }
         // back in the game some other way than Lumen (recents, a notification): Lumen's next return may be its quitting
         deps.frontSignals.onGameShown = { if (!lumenInFront && runningGameId != null) awayInGame = true }
         // the Steam sign-in runs out in two weeks: said once, gently; the account row keeps saying it
@@ -1553,7 +1554,8 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
         if (deps.preferences.loadingScreen.value && covers) {
             deps.launchCover.show(view, launch = { startGame(game, resume).also { started -> chimeWhenStopped = !started } }) {
                 sounds.play(UiSound.GAME_READY)
-                deps.gameNativeDetection.launched(game)
+                // not when GameNative has just said it isn't installed ([launchRefused])
+                if (runningGameId == game.id) deps.gameNativeDetection.launched(game)
                 // the game is on screen: a look now tells a hosted game's processes from its runner's library later
                 deps.scope.launch { if (runningGameId == game.id) privilegedLook(game.packageName) }
             }
@@ -1803,13 +1805,40 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
 
     /** Back to the home with [gameId] selected (Selene's search: A shows the game where the search was opened). */
     fun showGameOnHome(gameId: String) {
+        tabToShow = null
         gameToShow = gameId
         navigator.popToRoot()
     }
 
+    /** The source tab [gameToShow] is to be shown in (Open in), by name; null: the tab open now, else All. */
+    var tabToShow by mutableStateOf<String?>(null)
+        private set
+
+    /** Back to the home with [game] selected in its own source's tab (a search result's Open in). */
+    fun showGameInItsTab(game: GameEntry) {
+        showGameOnHome(game.id)
+        tabToShow = dev.odinportal.lumen.home.screens.SourceTab.entries.firstOrNull { it.source == game.source }?.name
+    }
+
+    /** The tab asked for doesn't hold the game: it shows in All. */
+    fun tabNotShown() {
+        tabToShow = null
+    }
+
     fun gameShown() {
         gameToShow = null
+        tabToShow = null
     }
+
+    /** A search result picked: a game in more than one source asks which one's tab to open it in, else it shows on the home. */
+    fun openSearchResult(gameId: String) {
+        val game = deps.library.game(gameId)
+        if (game != null && placesToOpen(game).size > 1) navigate(Destination.GameOptions(gameId, openIn = true)) else showGameOnHome(gameId)
+    }
+
+    /** [game]'s copies, one for each source tab they are in, the one to play first at the front. */
+    fun placesToOpen(game: GameEntry): List<GameEntry> =
+        GameCopies.copiesOf(game, KidsRules.visible(deps.library.games.value, profiles.activeKids)).distinctBy { it.source }
 
     /** A game to move along Spotlight's row once the home shows it (Selene's Game options > Move). */
     var gameToMove by mutableStateOf<String?>(null)
@@ -2020,6 +2049,19 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
             val ended = deps.sessionTracker.onGameEnded(gone.id, deps.processes.now())
             showSessionEnded(listOfNotNull(ended))
         }
+    }
+
+    /**
+     * GameNative answered a launch with "not installed" ([appId]): nothing was played. The game isn't Now playing, the try
+     * isn't counted, and the loading screen goes so the player sees GameNative's message.
+     */
+    private suspend fun launchRefused(appId: Int) {
+        restore.join()
+        val game = runningGameId?.let { deps.library.game(it) } ?: return
+        if (gameNativeSteamAppId(game) != appId) return
+        val gone = forgetRunningGame(quickExitNotice = false) ?: return
+        deps.launchCover.dismissNow()
+        deps.sessionTracker.onLaunchFailed(gone.id, gone.launchedAt - LAUNCH_CLOCK_SLACK_MILLIS)
     }
 
     /**
@@ -2639,6 +2681,8 @@ class ShellController(val deps: ShellDependencies, startWithOnboarding: Boolean)
         deps.gameNativeDetection.installRequested(game)
         val app = game.source.label()
         val pkg = deps.sourceApps.packageName(game.source)
+        // DroidDeck opens on the game's own page, with its Install
+        droidDeckSteamAppId(game)?.let { if (deps.systemActions.openDroidDeckGame(it)) return true }
         if (pkg != null && deps.systemActions.openApp(pkg)) return true
         showNotice(app, "Couldn't open")
         return false

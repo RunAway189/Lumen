@@ -76,17 +76,23 @@ internal object AppRunStatePolicy {
 
     /**
      * From [processes] (pid to process name and uid): whether the package's own process runs, and whether another
-     * process runs under its uid. Pids at or below 0 are ignored.
+     * process runs under its uid. Pids at or below 0 are ignored, and so is `logcat`: GameNative keeps one running for its
+     * own log, and it passed for an open game (user, 2026-12-15).
      */
     fun processFlags(processes: Map<Int, Pair<String, Int>>, packageName: String, packageUid: Int): Pair<Boolean, Boolean> {
         var app = false
         var child = false
         for ((pid, process) in processes) {
             if (pid <= 0 || process.second != packageUid) continue
-            if (AppFreezePolicy.isProcessOf(process.first, packageName)) app = true else child = true
+            when {
+                AppFreezePolicy.isProcessOf(process.first, packageName) -> app = true
+                process.first.substringAfterLast('/') != LOGCAT -> child = true
+            }
         }
         return app to child
     }
+
+    private const val LOGCAT = "logcat"
 
     fun encode(hasTask: Boolean, hasAppProcess: Boolean, hasChildProcess: Boolean): Int =
         (if (hasTask) FLAG_TASK else 0) or

@@ -377,6 +377,8 @@ class AndroidSystemActions(private val context: Context) : SystemActions {
         return open(intent)
     }
 
+    override fun openDroidDeckGame(appId: Int): Boolean = open(droidDeckGameIntent(appId))
+
     override fun canUninstall(packageName: String): Boolean = try {
         val info = context.packageManager.getApplicationInfo(packageName, 0)
         info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0
@@ -829,3 +831,13 @@ object GameAlive {
     fun decide(forceStopped: Boolean?, usage: () -> Boolean?): Boolean? =
         if (forceStopped == true) false else usage()
 }
+
+/**
+ * DroidDeck (0.8.0) on a Steam game's page, installed or not: what its own notifications send. DroidDeck's documented
+ * links only start installed games, so a version that drops this opens on its library instead. No clear-top: a game open
+ * in DroidDeck is never closed by it.
+ */
+internal fun droidDeckGameIntent(appId: Int): Intent = Intent()
+    .setClassName(Integrations.DROIDDECK_PACKAGE, Integrations.DROIDDECK_ACTIVITY)
+    .putExtra("droiddeck.nav", "app:steamstore:$appId")
+    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)

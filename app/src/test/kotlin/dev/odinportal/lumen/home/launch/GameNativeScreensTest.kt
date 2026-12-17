@@ -13,6 +13,7 @@ class FakeGnNode(
     override val isClickable: Boolean = false,
     override val isSelected: Boolean = false,
     override val isScrollable: Boolean = false,
+    override val isList: Boolean = isScrollable,
     override val top: Int = 0,
     override val left: Int = 0,
     override val children: List<GnNode> = emptyList(),

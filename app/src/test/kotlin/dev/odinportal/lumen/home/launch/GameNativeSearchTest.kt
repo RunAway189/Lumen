@@ -90,6 +90,71 @@ class GameNativeSearchTest {
         assertEquals(0, gn.otherPresses)
     }
 
+    /** GameNative's results for what was typed ([titles]), and the page of the one opened. */
+    private inner class Results(val titles: List<String>, val page: (String) -> FakeGnNode) {
+        val gn = FakeGameNative()
+        var open: String? = null
+        var scrolls = true
+        var installs = 0
+
+        fun window(): FakeGnNode {
+            open?.let { return page(it) }
+            if (gn.field.typed == null) return gn.window()
+            val cards = titles.map { title ->
+                FakeGnNode(isClickable = true, onClick = { open = title; true }, children = GameNativeTrees.card(title, false).children)
+            }
+            return FakeGnNode(children = listOf(FakeGnNode(isScrollable = scrolls, isList = true, children = cards)))
+        }
+
+        fun install(title: String) = FakeGnNode(
+            children = listOf(
+                FakeGnNode(description = "Back", isClickable = true),
+                FakeGnNode(text = title),
+                FakeGnNode(isClickable = true, onClick = { installs++; true }, children = listOf(FakeGnNode(text = "Install"))),
+                FakeGnNode(text = "Install"),
+            ),
+        )
+    }
+
+    private fun installing(results: Results) =
+        run(GameNativeSearch("Hades™", labels, 0, install = true), { listOf(full(results.window())) })
+
+    /** Install in Lumen goes as far as GameNative's own question (user, 2026-12-15). */
+    @Test
+    fun installOpensTheGamesPageAndPressesItsInstallOnce() {
+        lateinit var results: Results
+        results = Results(listOf("Hades", "Hades II")) { results.install(it) }
+        assertEquals(Step.Done(true, "Install pressed"), installing(results))
+        assertEquals("Hades", results.open)
+        assertEquals(1, results.installs)
+    }
+
+    /** Cuphead was typed and then left there: one result fits on screen, and such a list doesn't scroll (user, 2026-12-15). */
+    @Test
+    fun aResultThatFitsOnScreenIsOpenedToo() {
+        lateinit var results: Results
+        results = Results(listOf("Hades")) { results.install(it) }.also { it.scrolls = false }
+        assertEquals(Step.Done(true, "Install pressed"), installing(results))
+        assertEquals(1, results.installs)
+    }
+
+    @Test
+    fun withoutOneSureResultNothingIsOpened() {
+        lateinit var results: Results
+        results = Results(listOf("Hades", "HADES")) { results.install(it) }
+        assertEquals(Step.Done(true, "no single result"), installing(results))
+        assertNull(results.open)
+        results = Results(listOf("Hades II")) { results.install(it) }
+        assertEquals(Step.Done(true, "no single result"), installing(results))
+        assertNull(results.open)
+    }
+
+    @Test
+    fun aGameThatTurnsOutInstalledIsNotPressed() {
+        val results = Results(listOf("Hades")) { GameNativeTrees.page(it, installed = true) }
+        assertEquals(Step.Done(true, "no Install"), installing(results))
+    }
+
     @Test
     fun itWaitsForGameNativeToComeToTheFront() {
         val gn = FakeGameNative()

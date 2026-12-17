@@ -717,6 +717,12 @@ class FakeSystemActions : SystemActions {
     override fun hasApp(packageName: String): Boolean = packageName in packages
     var apps: List<dev.odinportal.lumen.home.shell.InstalledApp> = emptyList()
     override fun installedApps(): List<dev.odinportal.lumen.home.shell.InstalledApp> = apps
+    val openedDroidDeckGames = mutableListOf<Int>()
+    var droidDeckOpens = true
+    override fun openDroidDeckGame(appId: Int): Boolean {
+        if (droidDeckOpens) openedDroidDeckGames += appId
+        return droidDeckOpens
+    }
     val openedApps = mutableListOf<String>()
     override fun openApp(packageName: String): Boolean {
         openedApps += packageName

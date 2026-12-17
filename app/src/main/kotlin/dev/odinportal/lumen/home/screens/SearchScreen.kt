@@ -103,7 +103,8 @@ internal val SEARCH_KEYBOARD = KeyboardOptions(
 /**
  * Selene's search (`SearchScreen`, hold View): "Find a game", the field on the system keyboard, the matching games in one
  * row under it as you type. The keyboard comes up with the screen; A on the field brings it back. Down (or the keyboard's
- * search key) puts it away and goes into the matches; Up comes back to the field. A on a match shows it in the home row,
+ * search key) puts it away and goes into the matches; Up comes back to the field. A on a match shows it in the home row
+ * (in more than one source: Open in asks which),
  * Start opens the first match. B hides the keyboard, then closes.
  */
 @Composable
@@ -137,14 +138,14 @@ fun SearchScreen(controller: ShellController, entry: BackStackEntry) {
     fun open(index: Int) {
         val game = results.getOrNull(index) ?: return
         controller.sounds.play(UiSound.CONFIRM)
-        controller.showGameOnHome(game.id)
+        controller.openSearchResult(game.id)
     }
 
     /** Start: the first match for what is typed now, even before the results have caught up. */
     fun openFirst() {
         val game = (if (settled == query) results else findGames(views, query)).firstOrNull() ?: return
         controller.sounds.play(UiSound.CONFIRM)
-        controller.showGameOnHome(game.id)
+        controller.openSearchResult(game.id)
     }
 
     /** Down or the keyboard's search key: the keyboard goes away and the first match takes the focus. */
